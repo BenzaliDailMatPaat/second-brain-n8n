@@ -1,0 +1,64 @@
+# Second Brain harness: n8n
+# Start:  docker compose up -d     (run from this folder)
+# Stop:   docker compose down      (data is kept in the n8n_brain_data volume)
+
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    container_name: brain-n8n          # prefixed name avoids clashing with other n8n containers
+    restart: unless-stopped            # comes back after reboots, stays off if you stop it
+    ports:
+      - "127.0.0.1:5678:5678"          # only reachable from this laptop, not your whole Wi-Fi
+    environment:
+      - TZ=Asia/Manila
+      - GENERIC_TIMEZONE=Asia/Manila   # n8n uses this for scheduled triggers (Daily Planner)
+      - N8N_RESTRICT_FILE_ACCESS_TO=/vault   # n8n may only read/write inside the vault
+      - NODES_EXCLUDE=["n8n-nodes-base.localFileTrigger"]   # re-enables Execute Command (for mv), keeps the file-watcher trigger off
+      - WEBHOOK_URL=${WEBHOOK_URL}     # public address for Telegram webhooks (e.g. Tailscale Funnel), from .env
+    volumes:
+      - n8n_brain_data:/home/node/.n8n # n8n's own database, credentials, settings
+      - ${VAULT_PATH}:/vault           # your Obsidian vault, seen as /vault inside n8n
+      - ${BACKUP_PATH}:/backup         # nightly copy of 20-Areas/Private lands here (outside the vault and Git)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"  # lets n8n reach Ollama running on Windows
+
+  searxng:
+    image: docker.io/searxng/searxng:latest
+    container_name: brain-searxng
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8888:8080"          # only reachable from this laptop (browser test: http://localhost:8888)
+    environment:
+      - SEARXNG_BASE_URL=http://localhost:8888/
+      - SEARXNG_SECRET=${SEARXNG_SECRET}   # read from .env (kept out of Git)
+    volumes:
+      - ./searxng:/etc/searxng         # our settings.yml (JSON output on)
+
+  claude-runner:
+    build: ./claude-runner             # Dockerfile in _System/harness/claude-runner
+    image: brain-claude-runner
+    container_name: brain-claude-runner
+    restart: unless-stopped
+    # no ports: only n8n reaches it, at http://claude-runner:9000/hooks/<id>
+    environment:
+      - TZ=Asia/Manila
+      - CLAUDE_CODE_OAUTH_TOKEN=${CLAUDE_CODE_OAUTH_TOKEN}   # from .env (claude setup-token), kept out of Git
+      - DEEP_DAILY_CAP=8               # max deep research runs per day (guard.sh); change + "up -d", no rebuild
+      - ASK_DAILY_CAP=40               # max ask-my-notes runs per day
+      - ASK_MODEL=haiku                # Phase 7: model for ask: (haiku = light on Pro limits; sonnet = smarter)
+      - SEE_DAILY_CAP=20               # max pictures described per day
+      - REVIEW_DAILY_CAP=3             # max money reviews per day (normally 1 a month)
+      - WEEKLY_DAILY_CAP=3             # max weekly reviews per day (normally 1 a week)
+      - TALK_DAILY_CAP=30              # AI Village v3: max villager talks per day (own budget, not ask:)
+    volumes:
+      - ${VAULT_PATH}:/vault:ro      # whole vault, READ-ONLY: Claude reads notes, n8n does all writes
+      - claude_usage:/home/claude/usage   # daily-cap counters, survive rebuilds
+    tmpfs:
+      - /vault/_System/harness:size=1m,mode=0555   # hides compose + .env + searxng from Claude (empty folder)
+      - /vault/20-Areas/Private:size=1m,mode=0555  # Phase 7: private notes + ledger look empty to Claude
+      - /vault/_System/index:size=1m,mode=0555     # Phase 7: search index (holds private note text) looks empty too
+    mem_limit: 1500m                   # keeps a runaway job from eating the 4GB WSL budget
+
+volumes:
+  n8n_brain_data:
+  claude_usage:

@@ -1,0 +1,455 @@
+{
+  "name": "19 Village Status",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "village-status",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1100,
+        0
+      ],
+      "id": "eb35cc00-ecc3-48c0-aded-535f525fac96",
+      "name": "Village Webhook",
+      "webhookId": "934ba300-0f0f-4772-9fc5-72351e23369d"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1100,
+        300
+      ],
+      "id": "b773ad8d-ec9f-4f66-8292-771e4da4578c",
+      "name": "Manual Test"
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "mode"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1100,
+        480
+      ],
+      "id": "5ceae115-cf56-43de-90d6-df2ce6d740cd",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Funnel Guard: Tailscale Funnel publishes every /webhook path to the internet.\n// Funnel is a proxy, so its requests carry x-forwarded-* headers and the public host name.\n// Godot on this laptop calls http://127.0.0.1:5678 directly: no proxy headers, local host.\n// Only that second kind is allowed. Everything else gets a 404 (see Is Local?).\nconst h = $json.headers || {};\nconst host = String(h.host || '');\nconst proxied = Object.keys(h).some(k => k.startsWith('x-forwarded') || k.startsWith('tailscale') || k === 'forwarded' || k === 'via');\nconst localHost = /^(127\\.0\\.0\\.1|localhost)(:\\d+)?$/.test(host);\nconst demo = String(($json.query || {}).demo || '').replace(/[^a-z]/g, '').slice(0, 12);\nreturn [{ json: { local: localHost && !proxied, demo } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -880,
+        0
+      ],
+      "id": "03dcd877-4fcc-4042-acdd-6d29490082ce",
+      "name": "Funnel Guard"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "45ec7837-060f-4d34-8c99-f8ed9467da96",
+              "leftValue": "={{ $json.local === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -660,
+        0
+      ],
+      "id": "73f564e3-c43b-4c3a-b085-c92d1fe16145",
+      "name": "Is Local?"
+    },
+    {
+      "parameters": {
+        "respondWith": "noData",
+        "options": {
+          "responseCode": 404
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        -440,
+        160
+      ],
+      "id": "c415c1da-c07a-4fe1-a544-387553afc1e8",
+      "name": "Respond 404"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// The village cast: which n8n workflow each character watches.\n// wf = workflow id (same ids as in _System/workflows/*.json).\nconst demo = $('Funnel Guard').isExecuted ? $('Funnel Guard').first().json.demo : '';\nconst AGENTS = [\n  { key: 'sorter',  name: '01 Inbox Sorter',  cls: 'Paladin', wf: 'ke7242Zbr8xFZ5HQ' },\n  { key: 'planner', name: '02 Daily Planner', cls: 'Bard',    wf: 'WxRAqB7RE9fS7sF9' },\n  { key: 'deep',    name: '06 Deep Research', cls: 'Mage',    wf: '4hgvRRFMEAVpa9gp' },\n  { key: 'ask',     name: '07 Ask Notes',     cls: 'Sage',    wf: 'ynCPM9kGftiT4EhQ' },\n  { key: 'alert',   name: '08 Error Alert',   cls: 'Cleric',  wf: 'wNV9vSxOkaXBQINZ' },\n  { key: 'catchup', name: '17 Catch-up',      cls: 'Cleric',  wf: 'brainCatchup17' },\n];\nreturn AGENTS.map(a => ({ json: { ...a, demo } }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -440,
+        300
+      ],
+      "id": "94910a81-0d23-4442-a84b-c06bc33bb75c",
+      "name": "Agent List"
+    },
+    {
+      "parameters": {
+        "url": "=http://localhost:5678/api/v1/executions?workflowId={{ $json.wf }}&limit=1",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "n8nApi",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -220,
+        300
+      ],
+      "id": "aca1ed54-91e7-43de-82f9-1f07bea49e7e",
+      "name": "Last Run",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:5678/api/v1/executions?status=running&limit=50",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "n8nApi",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        0,
+        300
+      ],
+      "id": "8f02002d-3568-4803-8fcf-5616520d7c9d",
+      "name": "Running Now",
+      "onError": "continueRegularOutput",
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Build Status: turns the n8n API answers into one small JSON for the village.\n// state: working = running now, ok = last run passed, failed = last run errored,\n//        idle = no saved run yet, unknown = the API call itself failed.\n// Only names, states and times go out. No execution data, no error text.\nconst agents = $('Agent List').all().map(i => i.json);\nconst runs = $('Last Run').all().map(i => i.json);\nconst running = $('Running Now').first().json;\nconst now = DateTime.now().setZone('Asia/Manila');\nlet feed = (running && Array.isArray(running.data)) ? 'ok' : 'api_error';\nconst runningIds = new Set((feed === 'ok' ? running.data : []).map(e => String(e.workflowId)));\n\nconst list = agents.map((a, i) => {\n  const r = runs[i] || {};\n  const base = { key: a.key, name: a.name, class: a.cls };\n  if (!Array.isArray(r.data)) { feed = 'api_error'; return { ...base, state: 'unknown', last_status: '', last_run: '', ago_s: -1 }; }\n  const last = r.data[0];\n  let state = 'idle';\n  if (runningIds.has(a.wf)) state = 'working';\n  else if (last) {\n    if (last.status === 'error' || last.status === 'crashed') state = 'failed';\n    else if (last.status === 'running' || last.status === 'waiting' || last.status === 'new') state = 'working';\n    else state = 'ok';\n  }\n  if (a.demo && a.demo === a.key) state = 'failed';\n  const when = last ? (last.stoppedAt || last.startedAt) : null;\n  const dt = when ? DateTime.fromISO(when).setZone('Asia/Manila') : null;\n  return { ...base, state, demo: a.demo === a.key,\n    last_status: last ? String(last.status || '') : '',\n    last_run: dt ? dt.toFormat('MMM d HH:mm') : '',\n    ago_s: dt ? Math.max(0, Math.round(now.diff(dt, 'seconds').seconds)) : -1 };\n});\n\n// Log only when some state changed (Godot polls every 10 s, so logging every call would spam).\n// Static data survives between production runs; manual tests always log.\nconst sig = list.map(a => a.key + ' ' + a.state).join(', ');\nconst store = $getWorkflowStaticData('global');\nconst isTest = !$('Village Webhook').isExecuted;\nconst changed = isTest || store.lastSig !== sig;\nif (!isTest) store.lastSig = sig;\nconst logLine = `- ${now.toFormat('yyyy-MM-dd HH:mm')} | ${isTest ? 'test' : 'changed'} | feed ${feed} | ${sig}\\n`;\nreturn [{ json: { body: { updated: now.toFormat('MMM d HH:mm:ss'), feed, agents: list }, changed, logLine } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "id": "c33b3c5a-7de7-4588-a39d-ca4737fde8bc",
+      "name": "Build Status"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "459bd241-1645-4773-b6bc-1228eaaea31f",
+              "leftValue": "={{ $('Village Webhook').isExecuted }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        440,
+        200
+      ],
+      "id": "55e121d7-44eb-4efd-9f20-1a223f53f669",
+      "name": "From Webhook?"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        100
+      ],
+      "id": "6fbfec9d-a18a-4d02-9dde-0039949f40d1",
+      "name": "Respond JSON"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "154cc703-46cd-42b2-8ab1-4c410340d6a8",
+              "leftValue": "={{ $('Build Status').first().json.changed === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        440,
+        420
+      ],
+      "id": "09517dbd-8517-41f3-8538-2a7b971543a8",
+      "name": "Changed?"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "logLine",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        420
+      ],
+      "id": "f62798ab-df8c-4271-8838-42cc37341f86",
+      "name": "Log File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/vault/_System/logs/village-status-log.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        420
+      ],
+      "id": "040ac01a-1f1a-4942-8902-a8c009f14c85",
+      "name": "Append Log"
+    }
+  ],
+  "connections": {
+    "Village Webhook": {
+      "main": [
+        [
+          {
+            "node": "Funnel Guard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Funnel Guard": {
+      "main": [
+        [
+          {
+            "node": "Is Local?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Local?": {
+      "main": [
+        [
+          {
+            "node": "Agent List",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 404",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Agent List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Agent List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agent List": {
+      "main": [
+        [
+          {
+            "node": "Last Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Last Run": {
+      "main": [
+        [
+          {
+            "node": "Running Now",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Running Now": {
+      "main": [
+        [
+          {
+            "node": "Build Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Status": {
+      "main": [
+        [
+          {
+            "node": "From Webhook?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Changed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "From Webhook?": {
+      "main": [
+        [
+          {
+            "node": "Respond JSON",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Changed?": {
+      "main": [
+        [
+          {
+            "node": "Log File",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Log File": {
+      "main": [
+        [
+          {
+            "node": "Append Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false,
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": true
+  },
+  "id": "brainVillage19",
+  "tags": []
+}

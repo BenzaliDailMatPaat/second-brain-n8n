@@ -1,0 +1,361 @@
+{
+  "name": "16 Done",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -880,
+        0
+      ],
+      "id": "4c41f5cd-74d2-5a11-a30a-5e4d2be65211",
+      "name": "Manual Test"
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "text"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -880,
+        192
+      ],
+      "id": "86449c1d-c8f1-5af9-8e32-86cd08c3ff7d",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "d1",
+              "name": "query",
+              "value": "={{ String($json.text || '').replace(/\\s+/g, ' ').trim().slice(0, 120) }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        -656,
+        0
+      ],
+      "id": "39174a2a-2454-583a-8735-14abdf29b543",
+      "name": "Params"
+    },
+    {
+      "parameters": {
+        "fileSelector": "/vault/{00-Inbox,10-Projects,20-Areas,30-Resources,Hobbies}/**/*.md",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        -432,
+        0
+      ],
+      "id": "c5b1294a-8774-5cd5-b15d-6ee225f421e4",
+      "name": "Read Notes",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// \"done: <words>\" closes ONE thing: an active project (by its name), or open \"- [ ]\" tasks that contain all the words.\n// Nothing is deleted. A project gets \"status: done\", a task gets \"- [x]\", a reminder note gets \"remind-done:\".\n// If more than one thing could match, nothing is changed and you get the list to choose from.\nconst query = $('Params').first().json.query;\nconst words = query.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 2);\nconst hasAll = s => words.length > 0 && words.every(w => String(s).toLowerCase().includes(w));\nconst esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst now = DateTime.now().setZone('Asia/Manila');\nconst stamp = now.toFormat('yyyy-MM-dd HH:mm');\n\nconst items = $input.all();\nconst notes = [];\nfor (let i = 0; i < items.length; i++) {\n  const j = items[i].json || {}; const bin = items[i].binary && items[i].binary.data;\n  if (!bin || !j.fileName) continue;\n  const dir = String(bin.directory || '').replace(/^\\/vault\\/?/, '');\n  const path = dir + '/' + j.fileName;\n  if (path.startsWith('20-Areas/Private/')) continue;              // private notes are never touched from here\n  const text = (await this.helpers.getBinaryDataBuffer(i, 'data')).toString('utf8');\n  notes.push({ path, name: j.fileName.replace(/\\.md$/i, ''), text });\n}\nconst usage = 'Try <code>done: weather bot</code> (a project) or <code>done: acrylic markers</code> (a task).';\nif (!words.length) return [{ json: { telegram: '🤔 Done with what? ' + usage } }];\n\n// 1. Active projects whose NAME has all the words.\nconst projects = notes.filter(n => n.path.startsWith('10-Projects/') && /^type:\\s*project/m.test(n.text) && !/^status:\\s*done/m.test(n.text) && hasAll(n.name));\nif (projects.length === 1) {\n  const n = projects[0];\n  const open = (n.text.match(/^\\s*- \\[ \\] /gm) || []).length;\n  let content = /^status:\\s*.*$/m.test(n.text) ? n.text.replace(/^status:\\s*.*$/m, 'status: done') : n.text;\n  content = content.replace(/\\s*$/, '') + '\\n\\nClosed from Telegram, ' + stamp + '\\n';\n  return [{ json: { path: '/vault/' + n.path, content,\n    telegram: '✅ Project closed: <b>' + esc(n.name) + '</b>' + (open ? '\\n<i>It still had ' + open + ' open task' + (open > 1 ? 's' : '') + '. They stay in the note, but the planner now skips this project.</i>' : ''),\n    logLine: `- ${stamp} | project closed | [[${n.name}]]\\n` } }];\n}\nif (projects.length > 1) return [{ json: { telegram: '🤔 More than one project matches <i>' + esc(query) + '</i>:\\n' + projects.map(p => '• ' + esc(p.name)).join('\\n') + '\\n\\nUse more of the name.' } }];\n\n// 2. Open tasks that contain all the words (in the task itself, or in the note's name for one-task notes).\nconst found = [];\nfor (const n of notes) {\n  const lines = n.text.split('\\n');\n  const openIdx = lines.map((l, i) => /^\\s*- \\[ \\] \\S/.test(l) ? i : -1).filter(i => i >= 0);\n  let idx = openIdx.filter(i => hasAll(lines[i]));\n  if (!idx.length && hasAll(n.name) && openIdx.length === 1) idx = openIdx;\n  if (idx.length) found.push({ n, lines, idx });\n}\nconst total = found.reduce((s, f) => s + f.idx.length, 0);\nif (total === 0) {\n  // 3. A reminder note with no checkbox: just switch the reminder off.\n  const rem = notes.filter(n => /^remind:\\s*\\d{4}-\\d{2}-\\d{2}/m.test(n.text) && hasAll(n.name + ' ' + n.text));\n  if (rem.length === 1) {\n    const n = rem[0];\n    return [{ json: { path: '/vault/' + n.path, content: n.text.replace(/^remind:/m, 'remind-done:'),\n      telegram: '✅ Reminder switched off: <b>' + esc(n.name) + '</b>', logLine: `- ${stamp} | reminder closed | [[${n.name}]]\\n` } }];\n  }\n  // 4. Already ticked or closed earlier? Say so instead of \"not found\" (nothing changes).\n  const already = [];\n  for (const n of notes) {\n    if (n.path.startsWith('10-Projects/') && /^type:\\s*project/m.test(n.text) && /^status:\\s*done/m.test(n.text) && hasAll(n.name)) already.push('• ' + esc(n.name) + ' <i>(project)</i>');\n    for (const l of n.text.split('\\n')) if (/^\\s*- \\[x\\] \\S/i.test(l) && hasAll(l)) already.push('• ' + esc(l.replace(/^\\s*- \\[x\\] /i, '').trim()) + ' <i>(' + esc(n.name) + ')</i>');\n  }\n  if (already.length) return [{ json: { telegram: '✅ Already done, nothing to change:\\n' + already.slice(0, 5).join('\\n') } }];\n  return [{ json: { telegram: '🤷 I couldn\\'t find an open project or task matching <i>' + esc(query) + '</i>.\\n' + usage } }];\n}\nif (total > 3) {\n  const list = found.flatMap(f => f.idx.map(i => '• ' + esc(f.lines[i].replace(/^\\s*- \\[ \\] /, '').trim()) + ' <i>(' + esc(f.n.name) + ')</i>')).slice(0, 8);\n  return [{ json: { telegram: '🤔 ' + total + ' open tasks match <i>' + esc(query) + '</i>. Nothing changed. Be more specific:\\n' + list.join('\\n') } }];\n}\nconst outs = [], ticked = [];\nfor (const f of found) {\n  for (const i of f.idx) { ticked.push('• ' + esc(f.lines[i].replace(/^\\s*- \\[ \\] /, '').trim()) + ' <i>(' + esc(f.n.name) + ')</i>'); f.lines[i] = f.lines[i].replace('- [ ]', '- [x]'); }\n  let content = f.lines.join('\\n');\n  // If that was the note's last open task and the note is a reminder, switch the reminder off too.\n  if (!/^\\s*- \\[ \\] \\S/m.test(content)) content = content.replace(/^remind:/m, 'remind-done:');\n  outs.push({ json: { path: '/vault/' + f.n.path, content, logLine: `- ${stamp} | ${f.idx.length} task(s) ticked | [[${f.n.name}]]\\n` } });\n}\nouts[0].json.telegram = '✅ Ticked off:\\n' + ticked.join('\\n');\nreturn outs;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -208,
+        0
+      ],
+      "id": "11bbdfc9-0df2-51c4-af64-9411384e9e4b",
+      "name": "Find and Mark"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "88bd343c-0039-5149-837a-117a148030f3",
+              "leftValue": "={{ !!$json.path }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        16,
+        0
+      ],
+      "id": "eb3e7c3c-b74e-52eb-ae7d-0c9c9bd21fa1",
+      "name": "Has Change?"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "content",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        0
+      ],
+      "id": "4579e49a-0dbb-5e0c-8705-5ec0b502c3bb",
+      "name": "Changed File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $('Find and Mark').item.json.path }}",
+        "options": {
+          "append": false
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        464,
+        0
+      ],
+      "id": "42ea6a1e-df85-58e1-83ef-a08457feda9a",
+      "name": "Write Change"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { logLine: $('Find and Mark').all().map(i => i.json.logLine || '').join('') } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        688,
+        0
+      ],
+      "id": "b4cd2cdc-8a19-5be1-bb97-6dacf20b9f0b",
+      "name": "Log Line"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "logLine",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        912,
+        0
+      ],
+      "id": "ca22326f-7ac5-56aa-b45a-0720731e78a0",
+      "name": "Log File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/vault/_System/logs/done-log.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        1136,
+        0
+      ],
+      "id": "b0d6be30-ecf3-578e-a418-f0e489461a6c",
+      "name": "Append Log"
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "={{ $('Find and Mark').first().json.telegram }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "typeVersion": 1.2,
+      "position": [
+        1360,
+        0
+      ],
+      "id": "963d799e-3659-5a21-b2bb-ba46ac562456",
+      "name": "Reply",
+      "executeOnce": true
+    }
+  ],
+  "connections": {
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Params",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Params",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Params": {
+      "main": [
+        [
+          {
+            "node": "Read Notes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Notes": {
+      "main": [
+        [
+          {
+            "node": "Find and Mark",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find and Mark": {
+      "main": [
+        [
+          {
+            "node": "Has Change?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Change?": {
+      "main": [
+        [
+          {
+            "node": "Changed File",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Changed File": {
+      "main": [
+        [
+          {
+            "node": "Write Change",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Change": {
+      "main": [
+        [
+          {
+            "node": "Log Line",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Line": {
+      "main": [
+        [
+          {
+            "node": "Log File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log File": {
+      "main": [
+        [
+          {
+            "node": "Append Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Log": {
+      "main": [
+        [
+          {
+            "node": "Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "wNV9vSxOkaXBQINZ",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "id": "brainDone16",
+  "tags": []
+}

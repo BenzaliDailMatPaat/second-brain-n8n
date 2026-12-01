@@ -1,0 +1,270 @@
+{
+  "name": "04 Reminders",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "67ff007a-317e-4f4a-9954-0c80d0327f37",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "command": "=out=$(find /vault -name \"*.md\" ! -path \"*/.git/*\" ! -path \"*/.obsidian/*\" ! -path \"/vault/_to_delete/*\" ! -path \"/vault/_System/*\" -exec grep -l \"^remind: {{ $now.toFormat('yyyy-MM-dd') }}\" {} + 2>/dev/null | sed 's|^/vault/||'); echo \"${out:-none}\""
+      },
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        224,
+        0
+      ],
+      "id": "82bb7403-6482-4c2f-8bbb-7f4e9d511df8",
+      "name": "Find Reminders"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "d8804b57-b9b4-48fc-87e2-63229b19cefe",
+              "leftValue": "={{ $('Find Reminders').first().json.stdout }}",
+              "rightValue": "none",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        448,
+        0
+      ],
+      "id": "8d47cb04-af1d-446c-9545-35a4186aa231",
+      "name": "Any Reminders?"
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "={{ '⏰ <b>Reminder for today</b>\\n' + $('Find Reminders').first().json.stdout.split('\\n').map(f => '• ' + f.split('/').pop().replace('.md', '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')).join('\\n') + '\\n\\n<i>Done with one? Text</i> <code>done: a few words from it</code>' }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "typeVersion": 1.2,
+      "position": [
+        624,
+        -128
+      ],
+      "id": "357efe80-d33b-4444-9033-3ba3cb4270d4",
+      "name": "Send Reminders",
+      "webhookId": "9a2555c5-2875-4786-a63c-296a73d76253"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 12 * * *"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -16,
+        192
+      ],
+      "id": "f65a7025-2e16-40e4-ae3e-656c16866f74",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "mode"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -16,
+        416
+      ],
+      "id": "69cc7962-df5d-51e9-880b-130f75c92d94",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// One line per run, even when there is nothing to remind. 17 Catch-up looks for today's line\n// to know whether the noon reminders already went out (so a sleeping laptop can't swallow them).\nconst out = String($('Find Reminders').first().json.stdout || 'none').trim();\nconst count = out === 'none' ? 0 : out.split('\\n').length;\nconst now = DateTime.now().setZone('Asia/Manila');\nconst names = count ? out.split('\\n').map(f => '[[' + f.split('/').pop().replace('.md', '') + ']]').join(' ') : '-';\nreturn [{ json: { logLine: `- ${now.toFormat('yyyy-MM-dd HH:mm')} | ${count} reminder(s) | ${names}\\n` } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        224
+      ],
+      "id": "4654b56c-8a9c-523c-979e-7bdc078190b2",
+      "name": "Log Line"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "logLine",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        224
+      ],
+      "id": "f927aab1-4364-5542-ac03-90d46dc49d00",
+      "name": "Log File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/vault/_System/logs/reminders-log.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        224
+      ],
+      "id": "91a6c84b-fc2b-59f8-bdee-3de3a6b82d76",
+      "name": "Append Log"
+    }
+  ],
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Find Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Reminders": {
+      "main": [
+        [
+          {
+            "node": "Log Line",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Reminders?": {
+      "main": [
+        [
+          {
+            "node": "Send Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Find Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Find Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Line": {
+      "main": [
+        [
+          {
+            "node": "Log File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log File": {
+      "main": [
+        [
+          {
+            "node": "Append Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Log": {
+      "main": [
+        [
+          {
+            "node": "Any Reminders?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "wNV9vSxOkaXBQINZ",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "id": "Xko1YmVw715kUg7G",
+  "tags": []
+}

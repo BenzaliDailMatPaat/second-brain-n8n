@@ -1,0 +1,187 @@
+{
+  "name": "20 Agent Status",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -880,
+        0
+      ],
+      "id": "062f1039-d6b1-474e-8466-8835c940b2a2",
+      "name": "Manual Test"
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "mode"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -880,
+        192
+      ],
+      "id": "86e677a9-4c6e-4761-9004-59f1a345208e",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "command": "for f in /vault/_System/logs/*-log.md; do l=$(grep '^- ' \"$f\" | tail -n 1 | cut -c3-18); echo \"$(basename \"$f\" -log.md)|$l\"; done"
+      },
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        -656,
+        96
+      ],
+      "id": "273aef4f-d50d-4602-9204-b14cfdb7ed5e",
+      "name": "Last Log Lines"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Turn the \"name|YYYY-MM-DD HH:mm\" lines from Last Log Lines into a Telegram status list.\n// Only dates and times are used, never log text, so private logs (ledger, money review) leak nothing.\nconst SKIP = ['idea', 'new-agent', 'agent-status'];   // Claude skills and this agent itself\nconst now = DateTime.now().setZone('Asia/Manila');\nconst today = now.startOf('day');\nconst esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst rows = [];\nlet lastError = '';\nfor (const line of String($input.first().json.stdout || '').split('\\n')) {\n  const i = line.indexOf('|');\n  if (i < 1) continue;\n  const name = line.slice(0, i).trim();\n  const when = line.slice(i + 1).trim();\n  if (SKIP.includes(name)) continue;\n  if (name === 'error') { lastError = when; continue; }   // 08 Error Alert gets its own line at the end\n  const dt = DateTime.fromFormat(when.slice(0, 16), 'yyyy-MM-dd HH:mm', { zone: 'Asia/Manila' });\n  if (!dt.isValid) { rows.push({ name, days: 999, text: '⚪ ' + esc(name) + ': no runs logged' }); continue; }\n  const days = Math.round(today.diff(dt.startOf('day'), 'days').days);\n  const icon = days === 0 ? '✅' : days === 1 ? '🟡' : '⚪';\n  const ago = days === 0 ? 'today ' + dt.toFormat('HH:mm')\n            : days === 1 ? 'yesterday ' + dt.toFormat('HH:mm')\n            : days + 'd ago (' + dt.toFormat('MMM d') + ')';\n  rows.push({ name, days, text: icon + ' ' + esc(name) + ': ' + ago });\n}\n// Newest first, then A to Z\nrows.sort((a, b) => a.days - b.days || a.name.localeCompare(b.name));\nconst ranToday = rows.filter(r => r.days === 0).length;\nlet telegram = '<b>🩺 Agent status</b> (' + now.toFormat('ccc HH:mm') + ')\\n' + rows.map(r => r.text).join('\\n');\ntelegram += '\\n\\n' + (lastError ? '🚑 Last error alert: ' + esc(lastError) : '🚑 No error alerts logged');\ntelegram += '\\n<i>Some agents only log when they had work, so an old date is not always a problem.</i>';\nconst logLine = '- ' + now.toFormat('yyyy-MM-dd HH:mm') + ' | status sent | ' + rows.length + ' agents, ' + ranToday + ' ran today\\n';\nreturn [{ json: { telegram, logLine } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -432,
+        96
+      ],
+      "id": "fe0c53ed-5122-40e2-af8c-50ece7395c82",
+      "name": "Build Status"
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "={{ $json.telegram }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "typeVersion": 1.2,
+      "position": [
+        -208,
+        0
+      ],
+      "id": "d3043571-b1c3-4b60-9c3f-3832fcad873c",
+      "name": "Send Status"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "logLine",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        -208,
+        192
+      ],
+      "id": "a98ed3e9-a0b4-4379-a7f7-b7f0aafb7e1d",
+      "name": "Log File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/vault/_System/logs/agent-status-log.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        16,
+        192
+      ],
+      "id": "6585f7de-e9b5-405a-bf2c-b4ab404cba66",
+      "name": "Append Log"
+    }
+  ],
+  "connections": {
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Last Log Lines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Last Log Lines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Last Log Lines": {
+      "main": [
+        [
+          {
+            "node": "Build Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Status": {
+      "main": [
+        [
+          {
+            "node": "Send Status",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log File": {
+      "main": [
+        [
+          {
+            "node": "Append Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "wNV9vSxOkaXBQINZ",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "id": "brainStatus20",
+  "tags": []
+}

@@ -1,0 +1,167 @@
+{
+  "name": "18 Help",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -880,
+        0
+      ],
+      "id": "41ddbc85-310f-53e9-8f47-b88b2cd7b953",
+      "name": "Manual Test"
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "mode"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -880,
+        192
+      ],
+      "id": "fbbf5e26-e9cf-59bc-bdce-03117f60f657",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "fileSelector": "/vault/20-Areas/Second Brain Bot cheat sheet.md",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        -656,
+        0
+      ],
+      "id": "958c2c1a-aa73-5c52-b446-db6ae2c8dec9",
+      "name": "Read Cheat Sheet"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "destinationKey": "data",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        -432,
+        0
+      ],
+      "id": "72b718bc-cfc2-56cd-a750-53f233f6d624",
+      "name": "Cheat Sheet Text"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// \"help\" sends the cheat sheet note. Edit the note in Obsidian and the help text changes with it.\nconst esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nlet text = String($input.first().json.data || '').replace(/\\r/g, '');\n// Drop the \"Source: ...\" footer and any #tags the sorter may have added at the end.\ntext = text.replace(/\\n+#\\w[\\w-]*(\\s+#\\w[\\w-]*)*\\s*$/, '').replace(/\\n+Source: .*$/s, '').trim();\n// Headings become bold: the first line, and lines that start with a word in CAPITALS, like \"MONEY (private ledger)\".\nconst isHeading = (l, i) => i === 0 || /^[A-Z][A-Z &]{3,}(\\s*\\(.*\\))?$/.test(l.trim());\nconst telegram = text.split('\\n').map((l, i) => isHeading(l, i) ? '<b>' + esc(l) + '</b>' : esc(l)).join('\\n').slice(0, 4000);\nreturn [{ json: { telegram } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -208,
+        0
+      ],
+      "id": "ffa7dbeb-69ae-5c63-89c8-d7656c231a95",
+      "name": "Build Message"
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "={{ $json.telegram }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "typeVersion": 1.2,
+      "position": [
+        16,
+        0
+      ],
+      "id": "b2bde97c-c160-57d2-a9ec-9b97a82a8c60",
+      "name": "Send Help"
+    }
+  ],
+  "connections": {
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Read Cheat Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Read Cheat Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Cheat Sheet": {
+      "main": [
+        [
+          {
+            "node": "Cheat Sheet Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cheat Sheet Text": {
+      "main": [
+        [
+          {
+            "node": "Build Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Message": {
+      "main": [
+        [
+          {
+            "node": "Send Help",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "wNV9vSxOkaXBQINZ",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "id": "brainHelp18",
+  "tags": []
+}

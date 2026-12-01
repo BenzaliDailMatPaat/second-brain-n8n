@@ -1,0 +1,548 @@
+{
+  "name": "01 Inbox Sorter",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -2624,
+        -32
+      ],
+      "id": "711a4313-f7b9-43cc-a373-7ad495c0a9ed",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "fileSelector": "/vault/_System/agents/inbox-sorter.md",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        -2400,
+        -32
+      ],
+      "id": "f9f32fa4-f039-488a-ac3d-e34120a111c7",
+      "name": "Read Prompt"
+    },
+    {
+      "parameters": {
+        "fileSelector": "/vault/00-Inbox/*.md",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        -1984,
+        -32
+      ],
+      "id": "f0c99593-f83f-412a-a2a1-b8d3861494db",
+      "name": "Inbox Read",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        -1680,
+        -32
+      ],
+      "id": "1a311757-2b8b-4f31-a4a2-567461cc02ba",
+      "name": "Note Text"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "destinationKey": "prompt",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        -2176,
+        -32
+      ],
+      "id": "bbd4cceb-1292-41cc-a979-9f8eaeb36e19",
+      "name": "Prompt Text"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:11434/api/chat",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"qwen3:8b\",\n  \"stream\": false,\n  \"think\": false,\n  \"options\": { \"temperature\": 0 },\n  \"messages\": [\n    { \"role\": \"system\", \"content\": {{ JSON.stringify($('Prompt Text').first().json.prompt) }} },\n    { \"role\": \"user\", \"content\": {{ JSON.stringify('Title: ' + $('Inbox Read').item.binary.data.fileName.replace('.md', '') + '\\n\\nContent:\\n' + $json.data) }} }\n  ],\n  \"format\": {\n    \"type\": \"object\",\n    \"properties\": {\n      \"folder\": { \"type\": \"string\", \"enum\": [\"10-Projects\", \"20-Areas\", \"20-Areas/Shopping\", \"30-Resources\", \"Journal\", \"Hobbies\"] },\n      \"tags\": { \"type\": \"array\", \"items\": { \"type\": \"string\", \"enum\": [\"school\", \"capstone\", \"deadline\", \"hobby\", \"homelab\", \"ai\", \"3d-printing\", \"personal\", \"shopping\", \"idea\"] } },\n      \"confidence\": { \"type\": \"string\", \"enum\": [\"high\", \"medium\", \"low\"] },\n      \"title\": { \"type\": \"string\" },\n      \"reason\": { \"type\": \"string\" },\n      \"checklist\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } }\n    },\n    \"required\": [\"folder\", \"tags\", \"confidence\", \"title\", \"reason\", \"checklist\"]\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -1488,
+        -32
+      ],
+      "id": "8ff0a110-6e39-4551-a4aa-d56fd8ce2f60",
+      "name": "Ask Qwen",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c560b5e8-b335-4c2f-be29-f2f47e03d914",
+              "name": "ai",
+              "value": "={{ JSON.parse($json.message.content) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        -1344,
+        80
+      ],
+      "id": "d1d9a916-a529-4701-b48f-b2244cc328b3",
+      "name": "Parse Answer"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "5b72bdd4-b0ca-49cf-9ee6-382cf2ccefc4",
+              "name": "fileName",
+              "value": "={{ $('Inbox Read').item.binary.data.fileName }}",
+              "type": "string"
+            },
+            {
+              "id": "2c8d470b-2388-46b1-aec3-5e4013eca09d",
+              "name": "folder",
+              "value": "={{ /^type:\\s*project/m.test($('Note Text').item.json.data || '') ? '10-Projects' : ($json.ai.confidence === 'low' ? '00-Inbox/_review' : $json.ai.folder) }}",
+              "type": "string"
+            },
+            {
+              "id": "616fb795-0e53-4f01-85c3-d902ed28db43",
+              "name": "tags",
+              "value": "={{ $json.ai.folder === '20-Areas/Shopping' && !$json.ai.tags.includes('shopping') ? $json.ai.tags.concat('shopping') : $json.ai.tags }}",
+              "type": "array"
+            },
+            {
+              "id": "9c519c83-353d-46d8-8b77-7db7f59ac410",
+              "name": "checklist",
+              "value": "={{ $json.ai.folder === '20-Areas/Shopping' ? $json.ai.checklist : [] }}",
+              "type": "array"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        -1120,
+        80
+      ],
+      "id": "cea2c9fd-2393-43de-bc9d-576ab746c401",
+      "name": "Apply Rules"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "174e9241-282e-4111-86d9-a4a2ba2401d7",
+              "name": "footer",
+              "value": "={{ '\\n\\n' + ($json.checklist.length ? $json.checklist.map(i => '- [ ] ' + i).join('\\n') + '\\n\\n' : '') + $json.tags.map(t => '#' + t).join(' ') + '\\n' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        -912,
+        80
+      ],
+      "id": "f2c89a2a-15aa-416b-9b77-73e77b815c9a",
+      "name": "Build Footer"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "footer",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        -688,
+        80
+      ],
+      "id": "d5f0d4b7-b120-43e4-b29b-a01b58641b07",
+      "name": "Footer File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "=/vault/00-Inbox/{{ $('Build Footer').item.json.fileName }}",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        -464,
+        80
+      ],
+      "id": "6c4484b5-8b2e-4c14-9f13-268df59fbdb4",
+      "name": "Append Footer"
+    },
+    {
+      "parameters": {
+        "executeOnce": false,
+        "command": "=mkdir -p \"/vault/{{ $('Build Footer').item.json.folder }}\" && mv -n \"/vault/00-Inbox/{{ $('Build Footer').item.json.fileName }}\" \"/vault/{{ $('Build Footer').item.json.folder }}/\""
+      },
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        -304,
+        -64
+      ],
+      "id": "9a6621dd-be5c-4f16-b3d6-bf326b57c46f",
+      "name": "Move Note"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "7a7a1f1a-1660-49d1-a227-32a60d830f5e",
+              "name": "log",
+              "value": "={{ '- ' + $now.toFormat('yyyy-MM-dd HH:mm') + ' | [[' + $('Build Footer').item.json.fileName.replace('.md', '') + ']] → ' + $('Build Footer').item.json.folder + ' | ' + $('Build Footer').item.json.ai.confidence + ' | ' + $('Build Footer').item.json.tags.join(', ') + ' | ' + $('Build Footer').item.json.ai.reason + '\\n' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        -96,
+        -64
+      ],
+      "id": "f0ab7ef5-49f0-44bf-8777-f6748bfca4cd",
+      "name": "Log Line"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "log",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        96,
+        -64
+      ],
+      "id": "97091aae-b3ef-427e-966a-133e6caab45f",
+      "name": "Log File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/vault/_System/logs/inbox-sorter-log.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        320,
+        -64
+      ],
+      "id": "fb3651e9-0efc-4f5b-a258-69e27f089fdd",
+      "name": "Write Log"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 12,21 * * *"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -2640,
+        176
+      ],
+      "id": "5ce854b0-ba92-4322-8d34-951ebe47ff27",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "={{ '<b>📥 Inbox sorted (' + $('Build Footer').all().length + ' notes)</b>\\n' + $('Build Footer').all().map(i => '• ' + i.json.fileName.replace('.md', '') + ' → ' + i.json.folder).join('\\n') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "typeVersion": 1.2,
+      "position": [
+        544,
+        -64
+      ],
+      "id": "5237e48c-e595-435c-b3ff-41d769ee12a4",
+      "name": "Send Summary",
+      "webhookId": "81d487af-4d4b-4ffb-b57c-d308023bfdb3",
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "mode"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -2640,
+        400
+      ],
+      "id": "1dbbc0b3-f375-5cbb-beae-62e7cfd9d4fa",
+      "name": "When Executed by Another Workflow"
+    }
+  ],
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Read Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Prompt": {
+      "main": [
+        [
+          {
+            "node": "Prompt Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Inbox Read": {
+      "main": [
+        [
+          {
+            "node": "Note Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prompt Text": {
+      "main": [
+        [
+          {
+            "node": "Inbox Read",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Note Text": {
+      "main": [
+        [
+          {
+            "node": "Ask Qwen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Qwen": {
+      "main": [
+        [
+          {
+            "node": "Parse Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Answer": {
+      "main": [
+        [
+          {
+            "node": "Apply Rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Rules": {
+      "main": [
+        [
+          {
+            "node": "Build Footer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Footer": {
+      "main": [
+        [
+          {
+            "node": "Footer File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Footer File": {
+      "main": [
+        [
+          {
+            "node": "Append Footer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Footer": {
+      "main": [
+        [
+          {
+            "node": "Move Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move Note": {
+      "main": [
+        [
+          {
+            "node": "Log Line",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Line": {
+      "main": [
+        [
+          {
+            "node": "Log File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log File": {
+      "main": [
+        [
+          {
+            "node": "Write Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Read Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Log": {
+      "main": [
+        [
+          {
+            "node": "Send Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Read Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "wNV9vSxOkaXBQINZ",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "id": "ke7242Zbr8xFZ5HQ",
+  "tags": []
+}

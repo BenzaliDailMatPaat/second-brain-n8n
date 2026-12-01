@@ -1,0 +1,457 @@
+{
+  "name": "13 Weekly Review",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -880,
+        0
+      ],
+      "id": "f9dc311d-e2f4-5307-9f23-22c603d0b1aa",
+      "name": "Manual Test"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "15 12 * * 0"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -880,
+        192
+      ],
+      "id": "2b256d71-a3b5-545a-a00b-71c3a3a1cb0a",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "mode"
+            },
+            {
+              "name": "weekEnd"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -880,
+        384
+      ],
+      "id": "a0a0dd5b-51d0-557f-9111-468d09a87333",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "w1",
+              "name": "mode",
+              "value": "={{ $json.mode === 'auto' || $json.timestamp ? 'auto' : 'manual' }}",
+              "type": "string"
+            },
+            {
+              "id": "w2",
+              "name": "weekEnd",
+              "value": "={{ /^\\d{4}-\\d{2}-\\d{2}$/.test($json.weekEnd || '') ? $json.weekEnd : '' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        -656,
+        0
+      ],
+      "id": "5cf9b15b-bdac-50ca-b880-19943c0b9964",
+      "name": "Params"
+    },
+    {
+      "parameters": {
+        "fileSelector": "/vault/20-Areas/Private/Finance/ledger.csv",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        -432,
+        0
+      ],
+      "id": "e3db67ec-44ed-52c0-afcc-bf2b0f7e2bc5",
+      "name": "Read Ledger",
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Work out which 7 days to review, and add up the week's money (totals only, by code).\n// The money line goes ONLY into the Telegram message. It is never sent to Claude and never written into the note.\nconst p = $('Params').first().json;\nconst now = DateTime.now().setZone('Asia/Manila');\nconst end = p.weekEnd ? DateTime.fromISO(p.weekEnd, { zone: 'Asia/Manila' }) : now;\nconst start = end.minus({ days: 6 });\nconst from = start.toFormat('yyyy-MM-dd'), to = end.toFormat('yyyy-MM-dd');\nconst weekKey = end.toFormat(\"kkkk-'W'WW\");\n\nlet moneyLine = '';\nconst item = $input.first();\nif (item && item.binary && item.binary.data) {\n  const text = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n  let income = 0, spent = 0, saved = 0, count = 0;\n  for (const line of text.replace(/\\r/g, '').split('\\n')) {\n    if (!line.trim() || line.startsWith('id,')) continue;\n    const f = line.split(',');                       // the first six fields never contain commas\n    const amount = Number(f[5]);\n    if (!isFinite(amount) || f[2] < from || f[2] > to) continue;\n    if (f[3] === 'income') income += amount; else if (f[3] === 'savings') saved += amount; else spent += amount;\n    count++;\n  }\n  const m = x => '₱' + x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });\n  if (count) moneyLine = '💰 This week: got ' + m(income) + ', spent ' + m(spent) + ', saved ' + m(saved);\n}\nreturn [{ json: { mode: p.mode, from, to, weekKey, range: from + ' to ' + to, label: start.toFormat('LLL d') + ' to ' + end.toFormat('LLL d'), moneyLine } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -208,
+        0
+      ],
+      "id": "d2091acc-b5c2-5dad-9825-d0512885ba31",
+      "name": "Week"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://claude-runner:9000/hooks/weekly",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ week: $json.range }) }}",
+        "options": {
+          "timeout": 330000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        16,
+        0
+      ],
+      "id": "03af8b4b-3c00-5e89-834e-885fdeabd76c",
+      "name": "Ask Claude",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Turn Claude's answer into the weekly note + the Telegram message. On failure, send the reason instead.\nconst W = $('Week').first().json;\nconst r = $input.first().json || {};\nconst out = r.structured_output;\nconst now = DateTime.now().setZone('Asia/Manila');\nconst stamp = now.toFormat('yyyy-MM-dd HH:mm');\nconst esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nlet telegram = '', note = '', status = '';\nif (r.is_error === false && out) {\n  status = 'ok | turns ' + r.num_turns + ' | ' + Math.round((r.duration_ms || 0) / 1000) + 's';\n  const md = (title, a, mark) => (a && a.length ? '## ' + title + '\\n' + a.map(x => mark + x).join('\\n') + '\\n\\n' : '');\n  note = '# Weekly Review: ' + W.label + ' (' + W.weekKey + ')\\n\\n' + out.headline + '\\n\\n' +\n    md('Wins', out.wins, '- ') + md('Slipped', out.slipped, '- ') + md('Deadlines coming up', out.deadlines, '- ') + md('Next week', out.next_week, '- [ ] ') +\n    out.note + '\\n\\nWritten by Claude Sonnet from your projects, daily plans and agent logs, ' + stamp + '.\\n\\n#weekly-review\\n\\n';\n  const tg = (title, a, mark) => (a && a.length ? '\\n<b>' + title + '</b>\\n' + a.map(x => mark + esc(x)).join('\\n') + '\\n' : '');\n  telegram = '🗓 <b>Weekly review: ' + esc(W.label) + '</b>\\n\\n' + esc(out.headline) + '\\n' +\n    tg('Wins', out.wins, '✅ ') + tg('Slipped', out.slipped, '↪️ ') + tg('Deadlines', out.deadlines, '⏳ ') + tg('Next week', out.next_week, '☐ ') +\n    '\\n' + esc(out.note) + (W.moneyLine ? '\\n\\n' + esc(W.moneyLine) : '') + '\\n\\n<i>Saved to Journal ✅</i>';\n} else {\n  let reason = 'unknown error';\n  if (r.error) reason = 'runner unreachable: ' + String(r.error.message || JSON.stringify(r.error)).slice(0, 150);\n  else if (r.subtype === 'error_max_turns') reason = 'hit the turn limit before finishing';\n  else if (r.subtype === 'runner_error') reason = String(r.result);\n  else if (r.is_error) reason = String(r.result || r.subtype).slice(0, 150);\n  status = 'FAIL ' + reason;\n  telegram = '⚠️ Weekly review failed.\\nReason: ' + esc(reason) + (W.moneyLine ? '\\n\\n' + esc(W.moneyLine) : '') + '\\n\\nTry again later with <code>review: week</code>';\n}\nconst logLine = `- ${stamp} | week ${W.weekKey} | ${W.mode} | ${status}\\n`;\nreturn [{ json: { telegram: telegram.slice(0, 4000), note, notePath: '/vault/Journal/Weekly Review ' + W.weekKey + '.md', logLine } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "id": "303c4368-d595-5d21-ae8c-4ccb396674cf",
+      "name": "Build Result"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "56117a10-10c5-5c7b-9ae2-074fb6183499",
+              "leftValue": "={{ !!$json.note }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        464,
+        0
+      ],
+      "id": "ad0a4641-b012-5dec-b7a7-9fc947f0b13e",
+      "name": "Has Note?"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "note",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        688,
+        0
+      ],
+      "id": "67d58a6c-32db-54a5-9f33-ff0603c1afe2",
+      "name": "Review File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $('Build Result').first().json.notePath }}",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        912,
+        0
+      ],
+      "id": "b966381a-3ad4-510f-a08b-570510da0a0e",
+      "name": "Save Review"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { logLine: $('Build Result').first().json.logLine } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1136,
+        0
+      ],
+      "id": "e059e248-a700-5a45-8b29-cbda00cff5db",
+      "name": "Log Line"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "logLine",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        1360,
+        0
+      ],
+      "id": "5a54ae2d-ff88-51a0-9d29-2072d93a53ea",
+      "name": "Log File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/vault/_System/logs/weekly-review-log.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        1584,
+        0
+      ],
+      "id": "2715c556-cd25-5502-a930-13fe5ae66340",
+      "name": "Append Log"
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "={{ $('Build Result').first().json.telegram }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "typeVersion": 1.2,
+      "position": [
+        1808,
+        0
+      ],
+      "id": "0df9bff3-664d-5cf6-83a1-41efd5358fd4",
+      "name": "Send Review"
+    }
+  ],
+  "connections": {
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Params",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Params",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Params",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Params": {
+      "main": [
+        [
+          {
+            "node": "Read Ledger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Ledger": {
+      "main": [
+        [
+          {
+            "node": "Week",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Week": {
+      "main": [
+        [
+          {
+            "node": "Ask Claude",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Claude": {
+      "main": [
+        [
+          {
+            "node": "Build Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Result": {
+      "main": [
+        [
+          {
+            "node": "Has Note?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Note?": {
+      "main": [
+        [
+          {
+            "node": "Review File",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Line",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Review File": {
+      "main": [
+        [
+          {
+            "node": "Save Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Review": {
+      "main": [
+        [
+          {
+            "node": "Log Line",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Line": {
+      "main": [
+        [
+          {
+            "node": "Log File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log File": {
+      "main": [
+        [
+          {
+            "node": "Append Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Log": {
+      "main": [
+        [
+          {
+            "node": "Send Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "wNV9vSxOkaXBQINZ",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "id": "brainWeekly13",
+  "tags": []
+}

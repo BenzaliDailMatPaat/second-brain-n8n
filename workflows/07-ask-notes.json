@@ -1,0 +1,501 @@
+{
+  "name": "07 Ask Notes",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -880,
+        112
+      ],
+      "id": "63793b51-6a26-4cb8-afa2-9eca412c5c3c",
+      "name": "Manual Test"
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "query"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -880,
+        320
+      ],
+      "id": "afdca21f-8522-4afe-90b3-d673801d13bd",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "7a5e0001-0000-4000-8000-0000000000a1",
+              "name": "query",
+              "value": "={{ ($json.query || 'What are my active projects and their deadlines?').trim() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        -656,
+        208
+      ],
+      "id": "116deb72-0f6e-4a69-a914-71f89c8077ba",
+      "name": "Query"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://claude-runner:9000/hooks/ask",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: $('Query').first().json.query, hints: $json.hints || '' }) }}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -448,
+        208
+      ],
+      "id": "340e4683-cac1-4694-990f-304cfa93e23e",
+      "name": "Ask Claude",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "7a5e0001-0000-4000-8000-0000000000b1",
+              "leftValue": "={{ $json.is_error === false && !!$json.structured_output }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -224,
+        112
+      ],
+      "id": "05e27747-b15d-4c3e-9d68-13d4439b2747",
+      "name": "Succeeded?"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Inputs: the question, and Claude's answer from the runner\nconst q = $('Query').first().json.query;\nconst r = $input.first().json;          // full claude -p JSON from the runner\nconst out = r.structured_output;        // { answer, found, notes }\n\n// 2. Stats for the log\nconst now = DateTime.now().setZone('Asia/Manila');\nconst date = now.toFormat('yyyy-MM-dd');\nconst time = now.toFormat('HH:mm');\nconst secs = Math.round((r.duration_ms || 0) / 1000);\n\n// 3. Note names (file name without folder and .md), for the reply and the log\nconst names = (out.notes || []).map(n => String(n.path).split('/').pop().replace(/[.]md$/, ''));\n\n// 4. Telegram uses HTML mode, so & < > in the text must be escaped\nconst esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst icon = out.found ? '📒' : '🤷';\nlet telegram = icon + ' <b>' + esc(q.slice(0, 200)) + '</b>\\n\\n' + esc(String(out.answer).slice(0, 3000));\nif (names.length) telegram += '\\n\\n<i>From: ' + esc(names.join(', ')) + '</i>';\n\n// 5. One log line per question (Step 6's daily cap will count these)\nconst qLine = q.replace(/\\s+/g, ' ').slice(0, 80);\nconst links = names.map(n => '[[' + n + ']]').join(' ') || '-';\nconst logLine = `- ${date} ${time} | ok | found ${out.found ? 'yes' : 'no'} | turns ${r.num_turns} | ${secs}s | ${qLine} | ${links}\\n`;\n\nreturn [{ json: { telegram, logLine } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "bd242b4b-9ba0-4ad1-85e1-673cd1b603ee",
+      "name": "Build Answer"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "logLine",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        0
+      ],
+      "id": "280b979a-e4d1-4bfb-bc03-c03cdfaf4533",
+      "name": "Log File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/vault/_System/logs/ask-log.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        0
+      ],
+      "id": "c419471e-cf8e-4fdd-9613-36a29db3a338",
+      "name": "Append Log"
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "={{ $('Build Answer').first().json.telegram }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "typeVersion": 1.2,
+      "position": [
+        672,
+        0
+      ],
+      "id": "c05db139-7bbc-4229-ad75-e0bdd0ea303e",
+      "name": "Send Answer",
+      "webhookId": "7a5e0001-0000-4000-8000-0000000000d1"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Runs when the runner failed, timed out, or returned no structured answer.\nconst q = $('Query').first().json.query;\nconst r = $input.first().json;\nconst now = DateTime.now().setZone('Asia/Manila');\nconst date = now.toFormat('yyyy-MM-dd');\nconst time = now.toFormat('HH:mm');\n\n// Turn the error into one short, human-readable reason\nlet reason = 'unknown error';\nif (r.error) reason = 'runner unreachable or HTTP error: ' + String(r.error.message || JSON.stringify(r.error)).slice(0, 200);\nelse if (r.subtype === 'error_max_turns') reason = 'hit the 12-turn limit before finishing';\nelse if (r.subtype === 'runner_error') reason = String(r.result);\nelse if (r.is_error) reason = String(r.result || r.subtype).slice(0, 200);\nelse if (!r.structured_output) reason = 'Claude answered, but without the structured fields';\n\nconst esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst qLine = q.replace(/\\s+/g, ' ').slice(0, 80);\nconst logLine = `- ${date} ${time} | FAIL | ${qLine} | ${reason}\\n`;\nconst telegram = '⚠️ Ask failed: ' + esc(q.slice(0, 200)) + '\\nReason: ' + esc(reason) + '\\n\\nTry again later, or rephrase with different key words.';\n\nreturn [{ json: { logLine, telegram } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        400
+      ],
+      "id": "7d9e63a2-38b2-4029-b3fe-cb97303d4f7e",
+      "name": "Build Failure"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "logLine",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        400
+      ],
+      "id": "55e70cc8-7817-4f3c-b1d2-cf55d69599f7",
+      "name": "Fail Log File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/vault/_System/logs/ask-log.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        400
+      ],
+      "id": "c8792af0-00da-47e9-afcc-2e2eba41ee3d",
+      "name": "Append Fail Log"
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "={{ $('Build Failure').first().json.telegram }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "typeVersion": 1.2,
+      "position": [
+        672,
+        400
+      ],
+      "id": "0d26e0d3-c834-4fef-8023-ebeb531651e1",
+      "name": "Send Failure",
+      "webhookId": "7a5e0001-0000-4000-8000-0000000000d2"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "brainSearch12",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/brainSearch12",
+          "cachedResultName": "12 Notes Search"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $('Query').first().json.query }}",
+            "scope": "public",
+            "k": "6"
+          },
+          "matchingColumns": [
+            "query",
+            "scope",
+            "k"
+          ],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "scope",
+              "displayName": "scope",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "k",
+              "displayName": "k",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        -656,
+        432
+      ],
+      "id": "7ffde0d8-7492-5cd9-b52b-4628bcf3f966",
+      "name": "Find Notes",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Turn the meaning-search results into a short hint list for Claude (Phase 7).\n// Only normal notes can be in here: the search runs with scope \"public\", and private paths are dropped again below.\nconst s = $input.first().json || {};\nconst hits = (s.hits || []).filter(h => !h.private && !String(h.path).startsWith('20-Areas/Private/')).slice(0, 6);\nconst hints = hits.map(h => `- ${h.path}${h.heading ? ' > ' + h.heading : ''} (${h.score})\\n  ${String(h.text).replace(/\\s+/g, ' ').slice(0, 160)}`).join('\\n');\nreturn [{ json: { hints, hintCount: hits.length } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -448,
+        432
+      ],
+      "id": "0923d62d-9797-520c-859c-a17cd68772cf",
+      "name": "Hints"
+    }
+  ],
+  "connections": {
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query": {
+      "main": [
+        [
+          {
+            "node": "Find Notes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Claude": {
+      "main": [
+        [
+          {
+            "node": "Succeeded?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Succeeded?": {
+      "main": [
+        [
+          {
+            "node": "Build Answer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Answer": {
+      "main": [
+        [
+          {
+            "node": "Log File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log File": {
+      "main": [
+        [
+          {
+            "node": "Append Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Log": {
+      "main": [
+        [
+          {
+            "node": "Send Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Failure": {
+      "main": [
+        [
+          {
+            "node": "Fail Log File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fail Log File": {
+      "main": [
+        [
+          {
+            "node": "Append Fail Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Fail Log": {
+      "main": [
+        [
+          {
+            "node": "Send Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Notes": {
+      "main": [
+        [
+          {
+            "node": "Hints",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hints": {
+      "main": [
+        [
+          {
+            "node": "Ask Claude",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "wNV9vSxOkaXBQINZ",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "id": "ynCPM9kGftiT4EhQ",
+  "tags": []
+}

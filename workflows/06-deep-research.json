@@ -1,0 +1,484 @@
+{
+  "name": "06 Deep Research",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -880,
+        112
+      ],
+      "id": "461cc82c-d628-43d6-922e-c566e6730b2b",
+      "name": "Manual Test"
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "query"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -880,
+        320
+      ],
+      "id": "9164e277-c2e9-410e-b505-a8b329241fee",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1f0c6e2-0601-4c3e-9b11-0000000000a1",
+              "name": "query",
+              "value": "={{ ($json.query || 'best budget multimeter for ESP32 hobby projects in the Philippines').trim() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        -656,
+        208
+      ],
+      "id": "30350637-a3e5-4eba-8967-32fd066705cc",
+      "name": "Query"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://claude-runner:9000/hooks/deep",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: $json.query }) }}",
+        "options": {
+          "timeout": 660000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -448,
+        208
+      ],
+      "id": "05126f02-f2f0-4dbd-b990-2ca198a91b90",
+      "name": "Ask Claude",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "a1f0c6e2-0601-4c3e-9b11-0000000000b1",
+              "leftValue": "={{ $json.is_error === false && !!$json.structured_output }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -224,
+        112
+      ],
+      "id": "c3493017-425e-4952-ae72-21496eaa5963",
+      "name": "Succeeded?"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Inputs: the topic, and Claude's answer from the runner\nconst query = $('Query').first().json.query;\nconst r = $input.first().json;          // full claude -p JSON from the runner\nconst out = r.structured_output;        // { summary, key_points, gaps, sources }\n\n// 2. Stats for the note and the log\nconst now = DateTime.now().setZone('Asia/Manila');\nconst date = now.toFormat('yyyy-MM-dd');\nconst time = now.toFormat('HH:mm');\nconst secs = Math.round((r.duration_ms || 0) / 1000);\nconst searches = Object.values(r.modelUsage || {}).reduce((n, m) => n + (m.webSearchRequests || 0), 0);\nconst model = Object.keys(r.modelUsage || {}).find(m => m.includes('sonnet')) || 'sonnet';\n\n// 3. Markdown built by code from clean fields, so links are always well-formed\nconst points = out.key_points.map(p => '- ' + p).join('\\n');\nconst gaps = out.gaps.map(g => '- ' + g).join('\\n');\nconst sources = out.sources.map(s => `- [${s.n}] [${s.title}](${s.url})`).join('\\n');\n\n// 4. Safe file name (same rule as 05 Research), with a fallback for non-English topics\nconst safe = query.replace(/[^a-zA-Z0-9 ]/g, '').replace(/\\s+/g, ' ').trim().slice(0, 60);\nconst fileName = 'Deep Research - ' + (safe || ('topic ' + date + ' ' + now.toFormat('HHmm')));\n\nconst content = [\n  '---',\n  'type: research',\n  'source: claude-deep',\n  'query: ' + JSON.stringify(query),\n  'date: ' + date,\n  'model: ' + model,\n  'turns: ' + r.num_turns,\n  '---',\n  '# ' + query,\n  '',\n  '## Summary', out.summary, '',\n  '## Key points', points, '',\n  '## Gaps', gaps, '',\n  '## Sources', sources, '',\n  `Source: Claude deep research (${model}, ${r.num_turns} turns, ${searches} searches, ${secs}s), ${date} ${time}`,\n  '',\n  '#research',\n  ''\n].join('\\n');\n\n// 5. One log line per run (Step 6's daily cap will count these)\nconst logLine = `- ${date} ${time} | ok | [[${fileName}]] | turns ${r.num_turns} | searches ${searches} | ${secs}s\\n`;\n\n// 6. Telegram text: plain text, kept well under Telegram's 4096 character limit\nconst telegram = '🔬 ' + query + '\\n\\n' + out.summary.slice(0, 3000) + '\\n\\n' + out.sources.length + ' sources. Full note saved to 30-Resources ✅';\n\nreturn [{ json: { fileName, content, logLine, telegram } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "0c3cd52f-0d27-4e5b-b79b-346830c1de6f",
+      "name": "Build Note"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "content",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        0
+      ],
+      "id": "35bc1c8d-1990-465f-84f5-6c8c7cb94a90",
+      "name": "Note File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "=/vault/30-Resources/{{ $('Build Note').first().json.fileName }}.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        0
+      ],
+      "id": "e8668cd8-7037-4948-b634-4f5e1da6f422",
+      "name": "Save Note"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1f0c6e2-0601-4c3e-9b11-0000000000c1",
+              "name": "logLine",
+              "value": "={{ $('Build Note').first().json.logLine }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        672,
+        0
+      ],
+      "id": "d9657ce7-85ea-4ef4-8a33-5923d9ab594f",
+      "name": "Log Line"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "logLine",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        0
+      ],
+      "id": "6d7ec3da-1f9a-47d4-a6b2-0edf1942f939",
+      "name": "Log File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/vault/_System/logs/deep-research-log.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        1104,
+        0
+      ],
+      "id": "34441910-9057-422d-a976-577dad1b2fc1",
+      "name": "Append Log"
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "={{ $('Build Note').first().json.telegram }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "typeVersion": 1.2,
+      "position": [
+        1328,
+        0
+      ],
+      "id": "97d9f994-bd9c-4cb9-bdcc-eb6196090d9c",
+      "name": "Send Summary",
+      "webhookId": "a1f0c6e2-0601-4c3e-9b11-0000000000d1"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Runs when the runner failed, timed out, or returned no structured answer.\nconst query = $('Query').first().json.query;\nconst r = $input.first().json;\nconst now = DateTime.now().setZone('Asia/Manila');\nconst date = now.toFormat('yyyy-MM-dd');\nconst time = now.toFormat('HH:mm');\n\n// Turn the error into one short, human-readable reason\nlet reason = 'unknown error';\nif (r.error) reason = 'runner unreachable or HTTP error: ' + String(r.error.message || JSON.stringify(r.error)).slice(0, 200);\nelse if (r.subtype === 'error_max_turns') reason = 'hit the 15-turn limit before finishing';\nelse if (r.subtype === 'runner_error') reason = String(r.result);\nelse if (r.is_error) reason = String(r.result || r.subtype).slice(0, 200);\nelse if (!r.structured_output) reason = 'Claude answered, but without the structured fields';\n\nconst logLine = `- ${date} ${time} | FAIL | ${query} | ${reason}\\n`;\nconst telegram = '⚠️ Deep research failed: ' + query + '\\nReason: ' + reason + '\\n\\nTry again later, or use \"research:\" for a quick search.';\n\nreturn [{ json: { logLine, telegram } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        400
+      ],
+      "id": "33c61c0a-b37b-41fb-ad59-98d25c4ba55e",
+      "name": "Build Failure"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "logLine",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        400
+      ],
+      "id": "74ab7877-15fe-444e-aeff-22ad34e6d448",
+      "name": "Fail Log File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/vault/_System/logs/deep-research-log.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        400
+      ],
+      "id": "99b1d70a-88f0-4d58-848a-44fae12d5313",
+      "name": "Append Fail Log"
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "={{ $('Build Failure').first().json.telegram }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "typeVersion": 1.2,
+      "position": [
+        672,
+        400
+      ],
+      "id": "6d9760e3-6de4-4081-8ee4-81c8ce864fdf",
+      "name": "Send Failure",
+      "webhookId": "a1f0c6e2-0601-4c3e-9b11-0000000000d2"
+    }
+  ],
+  "connections": {
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query": {
+      "main": [
+        [
+          {
+            "node": "Ask Claude",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Claude": {
+      "main": [
+        [
+          {
+            "node": "Succeeded?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Succeeded?": {
+      "main": [
+        [
+          {
+            "node": "Build Note",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Note": {
+      "main": [
+        [
+          {
+            "node": "Note File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Note File": {
+      "main": [
+        [
+          {
+            "node": "Save Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Note": {
+      "main": [
+        [
+          {
+            "node": "Log Line",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Line": {
+      "main": [
+        [
+          {
+            "node": "Log File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log File": {
+      "main": [
+        [
+          {
+            "node": "Append Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Log": {
+      "main": [
+        [
+          {
+            "node": "Send Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Failure": {
+      "main": [
+        [
+          {
+            "node": "Fail Log File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fail Log File": {
+      "main": [
+        [
+          {
+            "node": "Append Fail Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Fail Log": {
+      "main": [
+        [
+          {
+            "node": "Send Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "wNV9vSxOkaXBQINZ",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "id": "4hgvRRFMEAVpa9gp",
+  "tags": []
+}

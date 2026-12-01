@@ -1,0 +1,807 @@
+{
+  "name": "03 Telegram Inbox",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        -1648,
+        -240
+      ],
+      "id": "ae128bd0-2d81-4b03-9583-10de9b46d7d6",
+      "name": "Telegram Trigger",
+      "webhookId": "ccc74736-78c9-4423-8d9e-7afac6fdc72f"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "d962a81e-80bc-4cbf-ac54-0c7c492305da",
+              "leftValue": "={{ $json.message.chat.id }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -1392,
+        -288
+      ],
+      "id": "da2ba5fb-6199-45c9-900d-20b7e3f08025",
+      "name": "Is Owner"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "2720158e-df81-4bb3-8f76-829272372d26",
+              "name": "fileName",
+              "value": "={{ $('Is Owner').item.json.message.text.replace(/[^a-zA-Z0-9 ]/g, '').trim().slice(0, 50) || 'telegram note' }}",
+              "type": "string"
+            },
+            {
+              "id": "bdc277c5-b634-4bf3-93f2-9a1789d1e6f4",
+              "name": "content",
+              "value": "={{ ($json.ai.type === 'reminder' && $json.ai.date ? '---\\nremind: ' + $json.ai.date + '\\n---\\n\\n' : '') + $('Is Owner').item.json.message.text + '\\n\\nSource: Telegram, ' + $now.toFormat('yyyy-MM-dd HH:mm') + '\\n' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        0,
+        -576
+      ],
+      "id": "1018c946-0a9d-470e-8595-f60d850d126d",
+      "name": "Build Note"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "content",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        176,
+        -576
+      ],
+      "id": "b016178d-1f8b-4810-91b9-cbd30d4a0433",
+      "name": "Note file"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "=/vault/00-Inbox/{{ $('Build Note').item.json.fileName }}.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        336,
+        -576
+      ],
+      "id": "911d2e64-66ec-4e5a-bf16-97920245ec33",
+      "name": "Save to Inbox"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Is Owner').item.json.message.chat.id }}",
+        "text": "={{ $('Parse Answer').item.json.ai.type === 'reminder' && $('Parse Answer').item.json.ai.date ? '⏰ Reminder set: ' + DateTime.fromISO($('Parse Answer').item.json.ai.date).toFormat('ccc, LLL d') + ', ' + $('Parse Answer').item.json.ai.task : 'Saved to inbox ✅' }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "typeVersion": 1.2,
+      "position": [
+        512,
+        -576
+      ],
+      "id": "7cf0bbb1-b062-4ca2-801e-1e8a88e501fa",
+      "name": "Reply",
+      "webhookId": "ee08d0a3-4416-4cc7-9fa8-984893e2d419"
+    },
+    {
+      "parameters": {
+        "fileSelector": "/vault/_System/agents/telegram-router.md",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        -624,
+        -576
+      ],
+      "id": "9c601107-90ad-470b-91bb-ffc366021bb1",
+      "name": "Read Router Prompt"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "destinationKey": "prompt",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        -480,
+        -576
+      ],
+      "id": "d9ae4292-2b70-4ea9-a13c-5c62d95165b0",
+      "name": "Router Prompt"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:11434/api/chat",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"qwen3:8b\",\n  \"stream\": false,\n  \"think\": false,\n  \"options\": { \"temperature\": 0 },\n  \"messages\": [\n    { \"role\": \"system\", \"content\": {{ JSON.stringify($('Router Prompt').first().json.prompt) }} },\n    { \"role\": \"user\", \"content\": {{ JSON.stringify('TODAY: ' + $now.setZone('Asia/Manila').toFormat('yyyy-MM-dd (cccc)') + '\\n\\nMESSAGE: ' + $('Is Owner').item.json.message.text) }} }\n  ],\n  \"format\": {\n    \"type\": \"object\",\n    \"properties\": {\n      \"type\": { \"type\": \"string\", \"enum\": [\"note\", \"reminder\"] },\n      \"date\": { \"type\": \"string\" },\n      \"task\": { \"type\": \"string\" }\n    },\n    \"required\": [\"type\", \"date\", \"task\"]\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -304,
+        -576
+      ],
+      "id": "8bc7b0d0-6d4a-4dc1-a3f6-404b92950138",
+      "name": "Ask Qwen",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "2e41620d-7118-456b-b131-b0bd06cec9d9",
+              "name": "ai",
+              "value": "={{ JSON.parse($json.message.content) }}",
+              "type": "object"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        -160,
+        -576
+      ],
+      "id": "81bfd7f2-3043-404d-bf21-25ad54c7f78f",
+      "name": "Parse Answer"
+    },
+    {
+      "parameters": {
+        "jsCode": "// One log line per Telegram message saved to 00-Inbox (build rule: every agent logs what it changed)\nconst ai = $('Parse Answer').first().json.ai || {};\nconst fileName = $('Build Note').first().json.fileName;\nconst now = DateTime.now().setZone('Asia/Manila');\nconst kind = (ai.type === 'reminder' && ai.date) ? 'reminder ' + ai.date : 'note';\nconst logLine = `- ${now.toFormat('yyyy-MM-dd HH:mm')} | ${kind} | [[${fileName}]] | saved to 00-Inbox\\n`;\nreturn [{ json: { logLine } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        -576
+      ],
+      "id": "7a643fdd-59ac-4152-8bed-021a25bf293d",
+      "name": "Log Line"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "logLine",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        896,
+        -576
+      ],
+      "id": "99970b29-9831-4121-a165-b8b5d8b950ed",
+      "name": "Log File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/vault/_System/logs/telegram-inbox-log.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        -576
+      ],
+      "id": "1acf3df8-cfa5-491e-84b1-27c041a28b8d",
+      "name": "Append Log"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// CLASSIFY: look at one Telegram message and decide what it is.\n// Every command lives in its own workflow, so this step only picks WHICH workflow to run (wid) and what to tell it.\n// Plain text with no command goes on to the old path: qwen3 decides note or reminder, and it lands in 00-Inbox.\nconst m = $json.message || {};\nconst text = String(m.text || '').trim();\nconst caption = String(m.caption || '').trim();\nconst now = DateTime.now().setZone('Asia/Manila');\n\nconst WF = {\n  ask: 'ynCPM9kGftiT4EhQ', deep: '4hgvRRFMEAVpa9gp', research: 'wcd2IidhAWRxto5t',\n  private: 'brainPrivate09', ledger: 'brainLedger10', money_review: 'brainMoneyRev11',\n  weekly: 'brainWeekly13', picture: 'brainPhoto14', done: 'brainDone16', help: 'brainHelp18', status: 'brainStatus20',\n};\n// \"word: rest\" at the start of a message = a command (not case-sensitive).\nfunction command(t) {\n  const mm = t.match(/^([a-zA-Z]+)\\s*:\\s*([\\s\\S]*)$/);\n  return mm ? { cmd: mm[1].toLowerCase(), arg: mm[2].trim() } : null;\n}\nconst out = { kind: 'ignore', wid: '', ack: '', query: '', cmd: '', text: '', fileId: '', caption: '', fileName: '', isPrivate: 'no', ledgerCmd: '', ledgerText: '', mode: 'manual' };\nconst need = (arg, example) => { if (arg) return true; out.kind = 'usage'; out.wid = ''; out.ack = '🤔 That command needs some text after it. Example:\\n' + example; return false; };\n\n// ---- pictures (sent as a photo, or as an image file) ----\nconst photo = m.photo && m.photo.length ? m.photo[m.photo.length - 1] : null;      // last one = biggest size\nconst imageDoc = m.document && /^image\\/(jpeg|png|webp|gif)$/.test(m.document.mime_type || '') ? m.document : null;\nif (photo || imageDoc) {\n  const ext = imageDoc ? ({ 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' })[imageDoc.mime_type] || 'jpg' : 'jpg';\n  out.kind = 'picture'; out.wid = WF.picture;\n  out.fileId = (photo || imageDoc).file_id;\n  out.fileName = 'tg-' + now.toFormat('yyyyMMdd-HHmmss') + '.' + ext;\n  out.caption = caption;\n  const c = command(caption);\n  if (c && ['spent', 'got', 'saved'].includes(c.cmd)) { out.isPrivate = 'yes'; out.ledgerCmd = c.cmd; out.ledgerText = c.arg; }   // a receipt\n  else if (c && ['private', 'pnote'].includes(c.cmd)) out.isPrivate = 'yes';\n  out.ack = out.isPrivate === 'yes' ? '' : '🖼 Got the picture, having a look...';\n}\n// ---- text ----\nelse if (text) {\n  const c = command(text);\n  const bare = text.toLowerCase();\n  if (c && c.cmd === 'ask') { if (need(c.arg, 'ask: what\\'s due this week?')) { out.kind = 'ask'; out.wid = WF.ask; out.query = c.arg; out.ack = '📒 Checking your notes...'; } }\n  else if (c && c.cmd === 'deep') { if (need(c.arg, 'deep: best budget soldering iron Philippines')) { out.kind = 'deep'; out.wid = WF.deep; out.query = c.arg; out.ack = '🔬 Deep researching... this takes 1 to 10 minutes. I\\'ll message you when it\\'s done.'; } }\n  else if (c && c.cmd === 'research') { if (need(c.arg, 'research: esp32 deep sleep current')) { out.kind = 'research'; out.wid = WF.research; out.query = c.arg; out.ack = '🔍 Researching... give me about 30 seconds'; } }\n  else if (c && c.cmd === 'private') { if (need(c.arg, 'private: what did I write about my budget?')) { out.kind = 'private'; out.wid = WF.private; out.cmd = 'private'; out.text = c.arg; out.ack = '🔒 Checking privately with the local model... (10 to 60 seconds)'; } }\n  else if (c && c.cmd === 'pnote') { if (need(c.arg, 'pnote: my locker code is on the blue card')) { out.kind = 'pnote'; out.wid = WF.private; out.cmd = 'pnote'; out.text = c.arg; } }\n  else if (c && ['spent', 'got', 'saved'].includes(c.cmd)) { out.kind = 'ledger'; out.wid = WF.ledger; out.cmd = c.cmd; out.text = c.arg; }\n  else if ((c && c.cmd === 'money') || bare === 'money') { out.kind = 'ledger'; out.wid = WF.ledger; out.cmd = 'money'; out.text = c ? c.arg : ''; }\n  else if (bare === 'undo' || (c && c.cmd === 'undo')) { out.kind = 'ledger'; out.wid = WF.ledger; out.cmd = 'undo'; }\n  else if (c && c.cmd === 'done') { if (need(c.arg, 'done: weather bot')) { out.kind = 'done'; out.wid = WF.done; out.text = c.arg; } }\n  else if (c && c.cmd === 'review') {\n    if (/month|money/.test(c.arg.toLowerCase())) { out.kind = 'review'; out.wid = WF.money_review; out.ack = '💰 Adding up your month and writing the review...'; }\n    else { out.kind = 'review'; out.wid = WF.weekly; out.ack = '🗓 Writing your weekly review... (about a minute)'; }\n  }\n  else if (bare === 'status' || bare === '/status') { out.kind = 'status'; out.wid = WF.status; }\n  else if (['help', '/help', '/start', 'commands', '?'].includes(bare)) { out.kind = 'help'; out.wid = WF.help; }\n  else out.kind = 'note';\n}\n// ---- things the bot can't use yet ----\nelse if (m.voice || m.audio || m.video || m.video_note || m.document || m.sticker || m.animation || m.location || m.contact || m.poll) {\n  out.kind = 'unsupported';\n  out.ack = 'I can only take text and pictures for now, so I skipped that one.';\n}\n// anything else (pinned message, joins, and so on) stays \"ignore\": nothing happens, nothing is saved.\nreturn [{ json: out }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1168,
+        -736
+      ],
+      "id": "d025ac26-fa7b-579f-a599-6239d9431c3c",
+      "name": "Classify"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "cce5187f-4a19-5432-a019-7b8ef2d00392",
+              "leftValue": "={{ $json.kind === 'note' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -944,
+        -736
+      ],
+      "id": "e5a918d2-3e68-5e44-b5b8-8d6fab567192",
+      "name": "Is Note?"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "c9c4cdbd-921a-5081-939a-4d91aa5ebf10",
+              "leftValue": "={{ !!$('Classify').first().json.ack }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -720,
+        -736
+      ],
+      "id": "fd6c9573-0534-5472-ac05-c19cc18071e5",
+      "name": "Has Ack?"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Is Owner').item.json.message.chat.id }}",
+        "text": "={{ $('Classify').first().json.ack }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "typeVersion": 1.2,
+      "position": [
+        -496,
+        -736
+      ],
+      "id": "e6137e7c-3362-5468-b86a-39471603418f",
+      "name": "Send Ack"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "0a054aca-bda1-57aa-9159-8e925477f3b7",
+              "leftValue": "={{ !!$('Classify').first().json.wid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -272,
+        -736
+      ],
+      "id": "a180b7f4-e751-58b1-8cd2-b3f29b97df91",
+      "name": "Has Job?"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "={{ $('Classify').first().json.wid }}",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $('Classify').first().json.query }}",
+            "cmd": "={{ $('Classify').first().json.cmd }}",
+            "text": "={{ $('Classify').first().json.text }}",
+            "fileId": "={{ $('Classify').first().json.fileId }}",
+            "caption": "={{ $('Classify').first().json.caption }}",
+            "fileName": "={{ $('Classify').first().json.fileName }}",
+            "isPrivate": "={{ $('Classify').first().json.isPrivate }}",
+            "ledgerCmd": "={{ $('Classify').first().json.ledgerCmd }}",
+            "ledgerText": "={{ $('Classify').first().json.ledgerText }}",
+            "mode": "={{ $('Classify').first().json.mode }}"
+          },
+          "matchingColumns": [
+            "query",
+            "cmd",
+            "text",
+            "fileId",
+            "caption",
+            "fileName",
+            "isPrivate",
+            "ledgerCmd",
+            "ledgerText",
+            "mode"
+          ],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "cmd",
+              "displayName": "cmd",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "text",
+              "displayName": "text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "fileId",
+              "displayName": "fileId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "caption",
+              "displayName": "caption",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "fileName",
+              "displayName": "fileName",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "isPrivate",
+              "displayName": "isPrivate",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "ledgerCmd",
+              "displayName": "ledgerCmd",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "ledgerText",
+              "displayName": "ledgerText",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "mode",
+              "displayName": "mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        -48,
+        -736
+      ],
+      "id": "1cc540ab-9394-51b3-995e-762693fe1be3",
+      "name": "Run Job"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "brainCatchup17",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/brainCatchup17",
+          "cachedResultName": "17 Catch-up"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "mode": "auto"
+          },
+          "matchingColumns": [
+            "mode"
+          ],
+          "schema": [
+            {
+              "id": "mode",
+              "displayName": "mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        -1168,
+        160
+      ],
+      "id": "e0f56776-897c-52a6-b4cd-9a74b727d3fe",
+      "name": "Kick Catch-up",
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Is Owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Owner": {
+      "main": [
+        [
+          {
+            "node": "Classify",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Kick Catch-up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Note": {
+      "main": [
+        [
+          {
+            "node": "Note file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Note file": {
+      "main": [
+        [
+          {
+            "node": "Save to Inbox",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save to Inbox": {
+      "main": [
+        [
+          {
+            "node": "Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Router Prompt": {
+      "main": [
+        [
+          {
+            "node": "Router Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Router Prompt": {
+      "main": [
+        [
+          {
+            "node": "Ask Qwen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Qwen": {
+      "main": [
+        [
+          {
+            "node": "Parse Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Answer": {
+      "main": [
+        [
+          {
+            "node": "Build Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply": {
+      "main": [
+        [
+          {
+            "node": "Log Line",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Line": {
+      "main": [
+        [
+          {
+            "node": "Log File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log File": {
+      "main": [
+        [
+          {
+            "node": "Append Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify": {
+      "main": [
+        [
+          {
+            "node": "Is Note?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Note?": {
+      "main": [
+        [
+          {
+            "node": "Read Router Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Has Ack?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Ack?": {
+      "main": [
+        [
+          {
+            "node": "Send Ack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Has Job?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Ack": {
+      "main": [
+        [
+          {
+            "node": "Has Job?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Job?": {
+      "main": [
+        [
+          {
+            "node": "Run Job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "wNV9vSxOkaXBQINZ",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "id": "uYbTiyweaosaGkAx",
+  "tags": []
+}

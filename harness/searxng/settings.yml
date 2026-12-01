@@ -1,0 +1,25 @@
+# SearXNG config for the Second Brain research agent
+use_default_settings: true
+
+general:
+  instance_name: "Second Brain Search"
+
+server:
+  # secret_key comes from the SEARXNG_SECRET env var (stored in .env, not in Git)
+  limiter: false        # no rate limiter needed, only n8n and you use it
+  image_proxy: false
+
+search:
+  default_lang: "en"    # English results by default
+  formats:
+    - html
+    - json              # n8n needs JSON results
+
+# Extra engines for tech and maker research (merged with the defaults by name)
+engines:
+  - name: github
+    disabled: false
+  - name: reddit
+    disabled: false
+  - name: stackoverflow
+    disabled: false

@@ -1,0 +1,98 @@
+# Routes for adnanh/webhook. n8n calls: POST http://claude-runner:9000/hooks/<id>
+# ping = proves login + reachability (Step 3). deep = Deep Research (Step 4). ask = Ask My Notes (Step 5).
+
+- id: ping
+  execute-command: /opt/runner/ping.sh
+  include-command-output-in-response: true
+  http-methods: ["POST"]
+  response-headers:
+    - name: Content-Type
+      value: application/json
+
+- id: deep
+  execute-command: /opt/runner/deep.sh
+  include-command-output-in-response: true
+  http-methods: ["POST"]
+  response-headers:
+    - name: Content-Type
+      value: application/json
+  # body {"query": "..."} becomes $1 in deep.sh (passed as an argument, not through a shell)
+  pass-arguments-to-command:
+    - source: payload
+      name: query
+
+- id: ask
+  execute-command: /opt/runner/ask.sh
+  include-command-output-in-response: true
+  http-methods: ["POST"]
+  response-headers:
+    - name: Content-Type
+      value: application/json
+  # body {"query": "...", "hints": "..."} becomes $1 and $2 in ask.sh (passed as arguments, not through a shell)
+  # hints = notes found by the local meaning-search (Phase 7), may be empty
+  pass-arguments-to-command:
+    - source: payload
+      name: query
+    - source: payload
+      name: hints
+
+# Phase 7 hooks: review = monthly money review (totals only), weekly = weekly review, see = describe a picture.
+
+- id: review
+  execute-command: /opt/runner/review.sh
+  include-command-output-in-response: true
+  http-methods: ["POST"]
+  response-headers:
+    - name: Content-Type
+      value: application/json
+  # body {"totals": "..."} becomes $1 in review.sh. n8n sends category totals only, never single entries.
+  pass-arguments-to-command:
+    - source: payload
+      name: totals
+
+- id: weekly
+  execute-command: /opt/runner/weekly.sh
+  include-command-output-in-response: true
+  http-methods: ["POST"]
+  response-headers:
+    - name: Content-Type
+      value: application/json
+  # body {"week": "2026-11-09 to 2026-11-15"} becomes $1 in weekly.sh
+  pass-arguments-to-command:
+    - source: payload
+      name: week
+
+- id: see
+  execute-command: /opt/runner/see.sh
+  include-command-output-in-response: true
+  http-methods: ["POST"]
+  response-headers:
+    - name: Content-Type
+      value: application/json
+  # body {"path": "30-Resources/Attachments/<file>", "caption": "..."} becomes $1 and $2 in see.sh
+  pass-arguments-to-command:
+    - source: payload
+      name: path
+    - source: payload
+      name: caption
+
+# AI Village v3: talk to a villager (21 Village Talk). Own cap TALK_DAILY_CAP.
+- id: talk
+  execute-command: /opt/runner/talk.sh
+  include-command-output-in-response: true
+  http-methods: ["POST"]
+  response-headers:
+    - name: Content-Type
+      value: application/json
+  # body {"who","facts","files","history","message"} becomes $1..$5 in talk.sh (arguments, not a shell)
+  pass-arguments-to-command:
+    - source: payload
+      name: who
+    - source: payload
+      name: facts
+    - source: payload
+      name: files
+    - source: payload
+      name: history
+    - source: payload
+      name: message

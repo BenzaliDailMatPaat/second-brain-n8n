@@ -1,0 +1,716 @@
+{
+  "name": "21 Village Talk",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "village-talk",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1500,
+        0
+      ],
+      "id": "7539672c-662b-4ff4-bad4-e8529d4baf07",
+      "name": "Talk Webhook",
+      "webhookId": "dac651d4-af17-4244-9715-f5212fbdfd4d"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1500,
+        300
+      ],
+      "id": "76eae08b-adbf-4464-8bc9-d0ecd1ee06a6",
+      "name": "Manual Test"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Funnel Guard (same idea as 19): only answer calls made directly on this laptop.\n// Tailscale Funnel is a proxy, so its requests carry x-forwarded-* headers and the public host.\nconst h = $json.headers || {};\nconst host = String(h.host || '');\nconst proxied = Object.keys(h).some(k => k.startsWith('x-forwarded') || k.startsWith('tailscale') || k === 'forwarded' || k === 'via');\nconst localHost = /^(127\\.0\\.0\\.1|localhost)(:\\d+)?$/.test(host);\nconst b = $json.body || {};\nreturn [{ json: {\n  local: localHost && !proxied,\n  agent: String(b.agent || '').replace(/[^a-z]/g, '').slice(0, 12),\n  message: String(b.message || '').slice(0, 400),\n  history: String(b.history || '').slice(0, 2000),\n} }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1280,
+        0
+      ],
+      "id": "b36374cd-61e3-43ab-b166-a65e71be0794",
+      "name": "Funnel Guard"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Manual Test input: talk to the Mage (pretend it failed via 19's demo flag).\nreturn [{ json: { local: true, agent: 'deep', message: 'What went wrong?', history: '', demo: 'deep' } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1280,
+        300
+      ],
+      "id": "d59936c3-1a14-4277-b8b0-317a91f9366e",
+      "name": "Manual Input"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "c483d865-949d-44c4-8778-23fd398d5afa",
+              "leftValue": "={{ $json.local === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -1060,
+        0
+      ],
+      "id": "f37baf6a-c8f6-4519-a5aa-92bf766544c3",
+      "name": "Is Local?"
+    },
+    {
+      "parameters": {
+        "respondWith": "noData",
+        "options": {
+          "responseCode": 404
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        -840,
+        160
+      ],
+      "id": "9205f33b-97ac-48c3-92b5-8c54eb444d18",
+      "name": "Respond 404"
+    },
+    {
+      "parameters": {
+        "fileSelector": "/vault/_System/agents/village-talk.md",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        -840,
+        300
+      ],
+      "id": "4db92cee-f13d-42f6-8094-4cd3760225e2",
+      "name": "Read Talk Prompt"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "destinationKey": "data",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        -620,
+        300
+      ],
+      "id": "86599c2f-61d1-414f-b839-c171626a2249",
+      "name": "Talk Prompt"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Who is who. Only these five can talk; private agents are never in the village.\nconst CAST = {\n  sorter:  { who: 'Paladin = 01 Inbox Sorter',  wf: 'ke7242Zbr8xFZ5HQ', files: '_System/agents/inbox-sorter.md, _System/workflows/01-inbox-sorter.json' },\n  planner: { who: 'Bard = 02 Daily Planner',    wf: 'WxRAqB7RE9fS7sF9', files: '_System/agents/daily-planner.md, _System/workflows/02-daily-planner.json' },\n  deep:    { who: 'Mage = 06 Deep Research',    wf: '4hgvRRFMEAVpa9gp', files: '_System/agents/deep-research.md, _System/workflows/06-deep-research.json' },\n  ask:     { who: 'Sage = 07 Ask Notes',        wf: 'ynCPM9kGftiT4EhQ', files: '_System/agents/ask-notes.md, _System/workflows/07-ask-notes.json' },\n  cleric:  { who: 'Cleric = 08 Error Alert + 17 Catch-up (healer of the village)', wf: 'wNV9vSxOkaXBQINZ', files: '_System/agents/village-status.md' },\n};\nconst src = $('Funnel Guard').isExecuted ? $('Funnel Guard').first().json : $('Manual Input').first().json;\nconst c = CAST[src.agent];\nif (!c) return [{ json: { ok: false, agent: src.agent } }];\nconst message = src.message.trim() || 'Hi! How are you?';\nreturn [{ json: { ok: true, agent: src.agent, ...c, message, history: src.history, demo: src.demo || '' } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -400,
+        300
+      ],
+      "id": "41ab5ae5-9678-4e7e-9e7b-22bd0f53155f",
+      "name": "Prepare"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "26a25cfe-4d9c-45eb-88ff-50134a68a611",
+              "leftValue": "={{ $json.ok === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -290,
+        460
+      ],
+      "id": "5e09c4c1-dd7f-4d4c-9be8-f118060b7a84",
+      "name": "Known Agent?"
+    },
+    {
+      "parameters": {
+        "url": "={{ 'http://localhost:5678/webhook/village-status' + ($json.demo ? '?demo=' + $json.demo : '') }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -180,
+        300
+      ],
+      "id": "c9347352-1b2a-452c-8a19-d0562f305611",
+      "name": "Village Status",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "={{ 'http://localhost:5678/api/v1/executions?workflowId=' + $('Prepare').first().json.wf + '&limit=1&includeData=true' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "n8nApi",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        40,
+        300
+      ],
+      "id": "9ff2609f-d0a3-424d-b49b-28793a7f2554",
+      "name": "Last Run Detail",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Build FACTS for the villager from real data only.\n// From the last run we keep ONLY the failed node name, its type and the error message (max 300 chars).\n// Never the run data itself (it can hold note text).\nconst p = $('Prepare').first().json;\nconst status = $('Village Status').first().json || {};\nconst agents = Array.isArray(status.agents) ? status.agents : [];\nconst mine = agents.find(a => a.key === p.agent) || {};\nconst run = (($('Last Run Detail').first().json || {}).data || [])[0] || {};\nconst err = ((run.data || {}).resultData || {}).error || null;\nconst cut = (s, n) => String(s || '').replace(/\\s+/g, ' ').slice(0, n);\nlet lines = [];\nif (p.agent === 'cleric') {\n  lines.push('Village health (from 19 Village Status):');\n  for (const a of agents) lines.push(`- ${a.class} (${a.name}): ${a.state}, last run ${a.last_run || 'never'}`);\n} else {\n  lines.push(`state: ${mine.state || 'unknown'}`);\n  lines.push(`last run: ${mine.last_run || 'never'} (status ${mine.last_status || '?'})`);\n  if (mine.demo) {\n    lines.push('NOTE: this failure is a DEMO from the game (no real error). Say it is a demo and explain how you would help if it were real.');\n  } else if (mine.state === 'failed' && err) {\n    lines.push(`failed node: ${cut(err.node && err.node.name, 80)} (type ${cut(err.node && err.node.type, 80)})`);\n    lines.push(`error message: ${cut(err.message, 300)}`);\n    if (err.description) lines.push(`error detail: ${cut(err.description, 300)}`);\n  } else if (mine.state === 'failed') {\n    lines.push('error message: not available from the n8n API');\n  }\n}\nconst facts = lines.join('\\n');\nconst body = { who: p.who, facts, files: p.files, history: p.history, message: p.message };\nreturn [{ json: { facts, body } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        300
+      ],
+      "id": "6be3c802-dd44-4930-a156-6633ee4ceca4",
+      "name": "Build Facts"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://claude-runner:9000/hooks/talk",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 150000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        480,
+        300
+      ],
+      "id": "5ebc4986-221b-489c-9239-d8f1409be026",
+      "name": "Ask Claude",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Did Haiku answer? If not (cap reached, runner down, timeout), qwen3 takes over.\nconst r = $input.first().json || {};\nconst out = r.structured_output;\nif (!r.is_error && out && out.reply) {\n  return [{ json: { fallback: false, reply: String(out.reply), fix_steps: (out.fix_steps || []).map(String).slice(0, 5), brain: 'haiku' } }];\n}\nlet why = 'runner error';\nif (r.error) why = 'runner unreachable';\nelse if (String(r.result || '').includes('daily cap')) why = 'talk cap reached';\nelse if (r.subtype === 'error_max_turns') why = 'turn limit';\nreturn [{ json: { fallback: true, why } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        300
+      ],
+      "id": "67ad1acf-6898-4006-9eb1-019f74b75d5e",
+      "name": "Parse Claude"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "605c41ee-887b-4e63-ad1c-fa6edb18179a",
+              "leftValue": "={{ $json.fallback === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        920,
+        300
+      ],
+      "id": "d57a30b1-2a22-4191-8582-c6e42b7de414",
+      "name": "Need Fallback?"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// System prompt for qwen3: the same \"## Prompt\" part of village-talk.md, plus \"you cannot read files\".\nconst full = String($('Talk Prompt').first().json.data || '');\nconst i = full.indexOf('## Prompt');\nconst prompt = (i >= 0 ? full.slice(i) : full) + '\\n\\nYou cannot read files: use only FACTS. Answer ONLY with JSON: {\"reply\": \"...\", \"fix_steps\": [\"...\"]}';\nconst f = $('Build Facts').first().json.body;\nconst user = `WHO: ${f.who}\\nFACTS:\\n${f.facts}\\nHISTORY:\\n${f.history || '(none)'}\\nMESSAGE: ${f.message}`;\nreturn [{ json: { prompt, user, why: $json.why } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1140,
+        460
+      ],
+      "id": "b096cbe1-a74e-4d7b-a2db-4c4cde03764f",
+      "name": "Qwen Prompt"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:11434/api/chat",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'qwen3:8b', stream: false, think: false, format: 'json', options: { temperature: 0.3 }, messages: [ { role: 'system', content: $json.prompt }, { role: 'user', content: $json.user } ] }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1360,
+        460
+      ],
+      "id": "81c71625-16de-462b-a80f-3fdf966660f6",
+      "name": "Ask Qwen",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// qwen3 answers in JSON (format: json). If that fails, use its raw text as the reply.\nconst raw = String((($input.first().json || {}).message || {}).content || '');\nlet reply = raw, steps = [];\ntry { const j = JSON.parse(raw); reply = String(j.reply || raw); steps = (j.fix_steps || []).map(String); } catch (e) {}\nconst why = $('Qwen Prompt').first().json.why;\nreturn [{ json: { fallback: true, reply: reply.slice(0, 700) || '...', fix_steps: steps.slice(0, 5), brain: 'qwen3 (' + why + ')' } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1580,
+        460
+      ],
+      "id": "6b72e381-51cf-4370-b0ba-8c274ba6ed94",
+      "name": "Qwen Reply"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Reply for the game + one log line (no message text in the log).\nconst p = $('Prepare').first().json;\nconst r = p.ok ? $input.first().json : {};\nconst now = DateTime.now().setZone('Asia/Manila');\nconst body = p.ok\n  ? { agent: p.agent, reply: r.reply, fix_steps: r.fix_steps || [], brain: r.brain }\n  : { agent: p.agent, reply: \"That villager can't talk.\", fix_steps: [], brain: 'none' };\nconst logLine = `- ${now.toFormat('yyyy-MM-dd HH:mm')} | ${body.agent || '?'} | ${body.brain} | ${p.ok ? 'ok' : 'unknown agent'}\\n`;\nreturn [{ json: { body, logLine } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1800,
+        300
+      ],
+      "id": "507ddb64-c1de-458d-874e-fdd89b1dd3ed",
+      "name": "Finish"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "9cee7113-d2f3-4e94-bcfa-5b5293d04192",
+              "leftValue": "={{ $('Talk Webhook').isExecuted }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2020,
+        200
+      ],
+      "id": "5becb126-8c17-4e59-bd3b-0bc82d30ff4d",
+      "name": "From Webhook?"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($('Finish').first().json.body) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2240,
+        100
+      ],
+      "id": "a73be442-d739-4d65-bf3e-24ab68f3f9cc",
+      "name": "Respond JSON"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "logLine",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        2020,
+        420
+      ],
+      "id": "9a710cb3-70c2-4241-980d-00f1e9180f72",
+      "name": "Log File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/vault/_System/logs/village-talk-log.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        2240,
+        420
+      ],
+      "id": "f49be320-11d6-43a8-ab09-ba623462a918",
+      "name": "Append Log"
+    }
+  ],
+  "connections": {
+    "Talk Webhook": {
+      "main": [
+        [
+          {
+            "node": "Funnel Guard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Funnel Guard": {
+      "main": [
+        [
+          {
+            "node": "Is Local?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Local?": {
+      "main": [
+        [
+          {
+            "node": "Read Talk Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 404",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Manual Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Input": {
+      "main": [
+        [
+          {
+            "node": "Read Talk Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Talk Prompt": {
+      "main": [
+        [
+          {
+            "node": "Talk Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Talk Prompt": {
+      "main": [
+        [
+          {
+            "node": "Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare": {
+      "main": [
+        [
+          {
+            "node": "Known Agent?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Known Agent?": {
+      "main": [
+        [
+          {
+            "node": "Village Status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finish",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Village Status": {
+      "main": [
+        [
+          {
+            "node": "Last Run Detail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Last Run Detail": {
+      "main": [
+        [
+          {
+            "node": "Build Facts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Facts": {
+      "main": [
+        [
+          {
+            "node": "Ask Claude",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Claude": {
+      "main": [
+        [
+          {
+            "node": "Parse Claude",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Claude": {
+      "main": [
+        [
+          {
+            "node": "Need Fallback?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Need Fallback?": {
+      "main": [
+        [
+          {
+            "node": "Qwen Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finish",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Qwen Prompt": {
+      "main": [
+        [
+          {
+            "node": "Ask Qwen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Qwen": {
+      "main": [
+        [
+          {
+            "node": "Qwen Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Qwen Reply": {
+      "main": [
+        [
+          {
+            "node": "Finish",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish": {
+      "main": [
+        [
+          {
+            "node": "From Webhook?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "From Webhook?": {
+      "main": [
+        [
+          {
+            "node": "Respond JSON",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Log File": {
+      "main": [
+        [
+          {
+            "node": "Append Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "wNV9vSxOkaXBQINZ",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false,
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": true
+  },
+  "id": "brainTalk21",
+  "tags": []
+}

@@ -1,0 +1,23 @@
+{
+  "env": {
+    "USE_BUILTIN_RIPGREP": "0",
+    "DISABLE_AUTOUPDATER": "1"
+  },
+  "permissions": {
+    "deny": [
+      "Bash",
+      "PowerShell",
+      "Edit",
+      "Write",
+      "NotebookEdit",
+      "Read(//vault/_System/harness/**)",
+      "Read(//vault/20-Areas/Private/**)",
+      "Read(//vault/_System/index/**)",
+      "Read(//vault/.git/**)",
+      "Read(//vault/.obsidian/**)",
+      "Read(//vault/_to_delete/**)",
+      "Read(//**/.env)",
+      "Read(//**/.env.*)"
+    ]
+  }
+}

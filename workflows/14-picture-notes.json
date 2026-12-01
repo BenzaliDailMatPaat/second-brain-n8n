@@ -1,0 +1,521 @@
+{
+  "name": "14 Picture Notes",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "fileId"
+            },
+            {
+              "name": "caption"
+            },
+            {
+              "name": "fileName"
+            },
+            {
+              "name": "isPrivate"
+            },
+            {
+              "name": "ledgerCmd"
+            },
+            {
+              "name": "ledgerText"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -880,
+        0
+      ],
+      "id": "56f59137-f4a4-58a3-b82a-8e9185067316",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Decide where the picture goes.\n// Normal picture  -> 30-Resources/Attachments, described by Claude Haiku, note lands in 00-Inbox.\n// Private picture -> 20-Areas/Private/Attachments, NO AI at all, note lands in 20-Areas/Private/Notes.\n//   (private = the caption starts with private:, pnote:, spent:, got: or saved:)\nconst j = $input.first().json;\nconst fileName = String(j.fileName || '').replace(/[^A-Za-z0-9._-]/g, '');\nif (!j.fileId || !fileName) throw new Error('14 Picture Notes was called without a picture');\nconst isPrivate = j.isPrivate === 'yes';\nconst folder = isPrivate ? '20-Areas/Private/Attachments' : '30-Resources/Attachments';\nreturn [{ json: { fileId: j.fileId, caption: String(j.caption || '').trim(), fileName, isPrivate,\n  relPath: folder + '/' + fileName, fullPath: '/vault/' + folder + '/' + fileName,\n  ledgerCmd: ['spent', 'got', 'saved'].includes(j.ledgerCmd) ? j.ledgerCmd : '', ledgerText: String(j.ledgerText || '') } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -656,
+        0
+      ],
+      "id": "c4892635-8e41-5429-9041-cb7a07171979",
+      "name": "Plan"
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "fileId": "={{ $json.fileId }}",
+        "download": true,
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "typeVersion": 1.2,
+      "position": [
+        -432,
+        0
+      ],
+      "id": "619ca6ee-415e-5359-b5eb-6ef26794ed4b",
+      "name": "Get Picture"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $('Plan').first().json.fullPath }}",
+        "dataPropertyName": "data",
+        "options": {
+          "append": false
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        -208,
+        0
+      ],
+      "id": "65e280b6-0c27-503c-ba04-d9cce9d17c5a",
+      "name": "Save Picture"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "72fa78d5-0994-52f9-98ef-fc0143ad608c",
+              "leftValue": "={{ $('Plan').first().json.isPrivate }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        16,
+        0
+      ],
+      "id": "71281888-c33f-50f1-a202-80509bc7cae6",
+      "name": "Is Private?"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://claude-runner:9000/hooks/see",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ path: $('Plan').first().json.relPath, caption: $('Plan').first().json.caption }) }}",
+        "options": {
+          "timeout": 150000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        240,
+        0
+      ],
+      "id": "c992d876-ffbb-5d79-be79-ee466785169d",
+      "name": "Ask Claude",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Build the note that points at the picture. Obsidian shows the picture where it sees ![[file name]].\nconst P = $('Plan').first().json;\nconst now = DateTime.now().setZone('Asia/Manila');\nconst stamp = now.toFormat('yyyy-MM-dd HH:mm');\nconst esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst clean = s => String(s).replace(/[^a-zA-Z0-9 ]/g, '').replace(/\\s+/g, ' ').trim().slice(0, 50);\nlet note = '![[' + P.fileName + ']]\\n\\n' + (P.caption ? P.caption + '\\n\\n' : '');\nlet notePath, telegram, status;\nif (P.isPrivate) {\n  const name = clean(P.caption.replace(/^[a-z]+\\s*:/i, '')) || 'picture';\n  notePath = '/vault/20-Areas/Private/Notes/' + name + ' ' + now.toFormat('yyyy-MM-dd HHmm') + '.md';\n  note += 'Source: Telegram picture (private), ' + stamp + '\\n\\n';\n  telegram = '🔒 Picture saved privately ✅ (stays on your laptop, no AI looked at it)';\n  status = 'private picture saved';\n} else {\n  const r = $input.first().json || {};\n  const out = r.structured_output;\n  if (r.is_error === false && out) {\n    const title = clean(out.title) || 'picture';\n    notePath = '/vault/00-Inbox/' + title + '.md';\n    note += '## What is in the picture\\n' + out.description + '\\n\\n' + (out.text_in_picture ? '## Text in the picture\\n' + out.text_in_picture + '\\n\\n' : '') +\n      'Source: Telegram picture (' + out.kind + '), ' + stamp + '. Described by Claude Haiku.\\n\\n';\n    telegram = '🖼 <b>' + esc(title) + '</b>\\n' + esc(String(out.description).slice(0, 1200)) +\n      (out.text_in_picture ? '\\n\\n<i>Text found:</i> ' + esc(String(out.text_in_picture).replace(/\\s+/g, ' ').slice(0, 300)) : '') + '\\n\\nSaved to inbox ✅';\n    status = 'ok | [[' + title + ']]';\n  } else {\n    let reason = 'unknown error';\n    if (r.error) reason = 'runner unreachable';\n    else if (r.subtype === 'runner_error') reason = String(r.result);\n    else if (r.is_error) reason = String(r.result || r.subtype).slice(0, 120);\n    const title = clean(P.caption) || 'picture ' + now.toFormat('yyyy-MM-dd HHmm');\n    notePath = '/vault/00-Inbox/' + title + '.md';\n    note += 'Source: Telegram picture, ' + stamp + '\\n\\n';\n    telegram = '🖼 Picture saved to inbox ✅\\n<i>I could not describe it (' + esc(reason) + '), so the note has the picture and your caption only.</i>';\n    status = 'saved without description | ' + reason;\n  }\n}\nconst logLine = `- ${stamp} | ${status} | ${P.isPrivate ? '(private file not named)' : P.fileName}\\n`;\nreturn [{ json: { note, notePath, telegram, logLine } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        464,
+        0
+      ],
+      "id": "68f3f3b0-10fe-5b86-b08f-f83b402bf3b7",
+      "name": "Build Note"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "note",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        688,
+        0
+      ],
+      "id": "9ae4b76e-9c30-5d1c-9ce0-2125bcd66600",
+      "name": "Note File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $('Build Note').first().json.notePath }}",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        912,
+        0
+      ],
+      "id": "9e3e28ed-700b-52e8-a059-1ca8333f4110",
+      "name": "Save Note"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { logLine: $('Build Note').first().json.logLine } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1136,
+        0
+      ],
+      "id": "33b549bc-c7ba-527e-ba83-b4b5a9526580",
+      "name": "Log Line"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "logLine",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        1360,
+        0
+      ],
+      "id": "5801ca46-4b49-5162-a117-f6c61f2807e8",
+      "name": "Log File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/vault/_System/logs/picture-log.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        1584,
+        0
+      ],
+      "id": "abb74500-3b06-52f5-9af5-3f934e4bd00d",
+      "name": "Append Log"
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "={{ $('Build Note').first().json.telegram }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "typeVersion": 1.2,
+      "position": [
+        1808,
+        0
+      ],
+      "id": "475e156f-a0f5-52ae-9884-4bf45427463c",
+      "name": "Send Reply"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "23eec9c3-337c-593e-986d-b13191fa8b90",
+              "leftValue": "={{ !!$('Plan').first().json.ledgerCmd }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2032,
+        0
+      ],
+      "id": "dfebbf83-17bc-570c-8143-a790de45fb09",
+      "name": "Is Receipt?"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "brainLedger10",
+          "mode": "list",
+          "cachedResultUrl": "/workflow/brainLedger10",
+          "cachedResultName": "10 Ledger"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "cmd": "={{ $('Plan').first().json.ledgerCmd }}",
+            "text": "={{ $('Plan').first().json.ledgerText }}"
+          },
+          "matchingColumns": [
+            "cmd",
+            "text"
+          ],
+          "schema": [
+            {
+              "id": "cmd",
+              "displayName": "cmd",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "text",
+              "displayName": "text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        2256,
+        0
+      ],
+      "id": "7477ce9c-93a6-5731-8239-3a91b86b67f3",
+      "name": "Add to Ledger"
+    }
+  ],
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan": {
+      "main": [
+        [
+          {
+            "node": "Get Picture",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Picture": {
+      "main": [
+        [
+          {
+            "node": "Save Picture",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Picture": {
+      "main": [
+        [
+          {
+            "node": "Is Private?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Private?": {
+      "main": [
+        [
+          {
+            "node": "Build Note",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ask Claude",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Claude": {
+      "main": [
+        [
+          {
+            "node": "Build Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Note": {
+      "main": [
+        [
+          {
+            "node": "Note File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Note File": {
+      "main": [
+        [
+          {
+            "node": "Save Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Note": {
+      "main": [
+        [
+          {
+            "node": "Log Line",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Line": {
+      "main": [
+        [
+          {
+            "node": "Log File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log File": {
+      "main": [
+        [
+          {
+            "node": "Append Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Log": {
+      "main": [
+        [
+          {
+            "node": "Send Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Reply": {
+      "main": [
+        [
+          {
+            "node": "Is Receipt?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Receipt?": {
+      "main": [
+        [
+          {
+            "node": "Add to Ledger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "wNV9vSxOkaXBQINZ",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "id": "brainPhoto14",
+  "tags": []
+}

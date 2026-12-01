@@ -1,0 +1,433 @@
+{
+  "name": "05 Research",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "eee31278-6264-4f31-83cb-2283d531b81d",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9df6e14f-43be-4f4b-8785-74fb81b32a2d",
+              "name": "query",
+              "value": "={{ $json.query || 'parts for an ESP32 desk buddy robot' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        208,
+        0
+      ],
+      "id": "404379c7-5e02-4300-ab2b-85ea24c14446",
+      "name": "Query"
+    },
+    {
+      "parameters": {
+        "url": "http://searxng:8080/search",
+        "sendQuery": true,
+        "specifyQuery": "json",
+        "jsonQuery": "={ \"q\": {{ JSON.stringify($json.query) }}, \"format\": \"json\" } ",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        432,
+        0
+      ],
+      "id": "76eb21fe-fbf2-4eee-9d89-b55655283fac",
+      "name": "Search"
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "destinationKey": "prompt",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        -272
+      ],
+      "id": "826c253c-bac7-42c9-8035-73779d73369b",
+      "name": "Research Prompt"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:11434/api/chat",
+        "sendBody": true,
+        "specifyBody": "=json",
+        "bodyParameters": {
+          "parameters": [
+            {}
+          ]
+        },
+        "jsonBody": "={\n  \"model\": \"qwen3:8b\",\n  \"stream\": false,\n  \"think\": false,\n  \"options\": { \"temperature\": 0.2 },\n  \"messages\": [\n    { \"role\": \"system\", \"content\": {{ JSON.stringify($('Research Prompt').first().json.prompt) }} },\n    { \"role\": \"user\", \"content\": {{ JSON.stringify('QUESTION: ' + $('Query').first().json.query + '\\n\\nRESULTS:\\n' + $('Results Text').first().json.results) }} }\n  ]\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1328,
+        0
+      ],
+      "id": "fad1c0f6-7a69-44af-a013-a14b6de1e974",
+      "name": "Ask Qwen",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "5349c91e-2975-40c5-9ad6-3575c13d6d0b",
+              "name": "results",
+              "value": "={{ $json.results.slice(0, 8).map((r, i) => '[' + (i + 1) + '] ' + r.title + '\\n' + (r.content || '') + '\\nURL: ' + r.url).join('\\n\\n') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        672,
+        -272
+      ],
+      "id": "a58566b9-9fdc-4b7e-aec9-424b052ad00d",
+      "name": "Results Text"
+    },
+    {
+      "parameters": {
+        "fileSelector": "/vault/_System/agents/research-agent.md",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        896,
+        -272
+      ],
+      "id": "6698e202-31df-49da-a25d-75cded052862",
+      "name": "Read Research Prompt"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Gather the pieces from earlier nodes\nconst query = $('Query').first().json.query;\nconst results = $('Search').first().json.results.slice(0, 8);\nconst answer = $input.first().json.message.content;\n\n// Links built by code, so they're always correct\nconst links = results.map((r, i) => `- [${i + 1}] [${r.title}](${r.url})`).join('\\n');\n\n// Note name and content\nconst fileName = 'Research - ' + query.replace(/[^a-zA-Z0-9 ]/g, '').trim().slice(0, 60);\nconst time = DateTime.now().setZone('Asia/Manila').toFormat('yyyy-MM-dd HH:mm');\nconst content = `# ${query}\\n\\n${answer}\\n\\n## All results (with links)\\n${links}\\n\\nSource: SearXNG + qwen3:8b, ${time}\\n\\n#research\\n`;\n\nreturn [{ json: { fileName, content } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1520,
+        176
+      ],
+      "id": "b6b2ebaa-7dc5-4361-959b-bc68e4efee67",
+      "name": "Build Note"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "content",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        1744,
+        176
+      ],
+      "id": "96f55036-421f-4a3c-9d2e-cc39e350c419",
+      "name": "Note File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "=/vault/30-Resources/{{ $('Build Note').first().json.fileName }}.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        1968,
+        176
+      ],
+      "id": "c64436eb-ba71-4259-9368-98ee6db75686",
+      "name": "Save Note"
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "={{ '🔍 <b>' + $('Build Note').first().json.fileName.replace('Research - ', '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</b>\\n\\n' + $('Ask Qwen').first().json.message.content.split('## Key points')[0].replace('## Summary', '').trim().replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '\\n\\nFull note with links saved to 30-Resources ✅' }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "typeVersion": 1.2,
+      "position": [
+        2192,
+        176
+      ],
+      "id": "6ed784f4-b1f7-4bda-a72f-2c9b3940622a",
+      "name": "Send Summary",
+      "webhookId": "8174190d-5775-4b23-bbcb-1c9667645f49"
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "query"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -16,
+        208
+      ],
+      "id": "03507412-6a4f-48d0-ac57-240e26e9f9c5",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "jsCode": "// One log line per research note saved (build rule: every agent logs what it changed)\nconst b = $('Build Note').first().json;\nconst found = ($('Search').first().json.results || []).length;\nconst now = DateTime.now().setZone('Asia/Manila');\nconst logLine = `- ${now.toFormat('yyyy-MM-dd HH:mm')} | ok | [[${b.fileName}]] | ${Math.min(found, 8)} results used\\n`;\nreturn [{ json: { logLine } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2384,
+        176
+      ],
+      "id": "89418783-b595-47e0-9462-9e1028b160dd",
+      "name": "Log Line"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "logLine",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        2608,
+        176
+      ],
+      "id": "ec7baf22-cbfe-4f16-9b1c-b468a8650818",
+      "name": "Log File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/vault/_System/logs/research-log.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        2832,
+        176
+      ],
+      "id": "94c2eca2-39fe-45f4-92e9-7fef0495d507",
+      "name": "Append Log"
+    }
+  ],
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query": {
+      "main": [
+        [
+          {
+            "node": "Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search": {
+      "main": [
+        [
+          {
+            "node": "Results Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Research Prompt": {
+      "main": [
+        [
+          {
+            "node": "Ask Qwen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Results Text": {
+      "main": [
+        [
+          {
+            "node": "Read Research Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Research Prompt": {
+      "main": [
+        [
+          {
+            "node": "Research Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask Qwen": {
+      "main": [
+        [
+          {
+            "node": "Build Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Note": {
+      "main": [
+        [
+          {
+            "node": "Note File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Note File": {
+      "main": [
+        [
+          {
+            "node": "Save Note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Note": {
+      "main": [
+        [
+          {
+            "node": "Send Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Line": {
+      "main": [
+        [
+          {
+            "node": "Log File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log File": {
+      "main": [
+        [
+          {
+            "node": "Append Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Summary": {
+      "main": [
+        [
+          {
+            "node": "Log Line",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "wNV9vSxOkaXBQINZ",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "id": "wcd2IidhAWRxto5t",
+  "tags": []
+}

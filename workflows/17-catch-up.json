@@ -1,0 +1,296 @@
+{
+  "name": "17 Catch-up",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -880,
+        0
+      ],
+      "id": "fc38ca4d-e8aa-5bee-89dd-044f998dd6e0",
+      "name": "Manual Test"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "10,30,50 * * * *"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -880,
+        192
+      ],
+      "id": "b11570ff-b68f-5f76-8f31-132bca6e636f",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "mode"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -880,
+        384
+      ],
+      "id": "be08786b-db7c-571b-93ec-53c4baacb3e5",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Why this workflow exists: n8n's schedules only fire while the laptop is awake.\n// If it was asleep at noon, the reminders, daily plan, reviews and backup were silently skipped.\n// This runs 3 times an hour (and on every Telegram message) and starts whatever was missed. It never runs a job twice.\nconst now = DateTime.now().setZone('Asia/Manila');\nconst sunday = now.weekday === 7 ? now : now.minus({ days: now.weekday });      // the most recent Sunday (today if it is Sunday)\nreturn [{ json: {\n  today: now.toFormat('yyyy-MM-dd'), hm: Number(now.toFormat('HHmm')), weekday: now.weekday, day: now.day,\n  weekEnd: sunday.toFormat('yyyy-MM-dd'), weekKey: sunday.toFormat(\"kkkk-'W'WW\"),\n  lastMonth: now.minus({ months: 1 }).toFormat('yyyy-MM'), nowIso: now.toFormat('yyyy-MM-dd HH:mm'),\n} }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -656,
+        0
+      ],
+      "id": "42cb1d9d-69c7-51bd-9355-7ba6de7ef64a",
+      "name": "Now"
+    },
+    {
+      "parameters": {
+        "command": "=echo \"plan=$(test -f \"/vault/Journal/{{ $json.today }}.md\" && echo yes || echo no)\"; echo \"rem=$(grep -c \"^- {{ $json.today }}\" /vault/_System/logs/reminders-log.md 2>/dev/null)\"; echo \"weekly=$(grep -c \"| week {{ $json.weekKey }} | auto\" /vault/_System/logs/weekly-review-log.md 2>/dev/null)\"; echo \"monthly=$(grep -c \"| month {{ $json.lastMonth }} | auto\" /vault/_System/logs/money-review-log.md 2>/dev/null)\"; echo \"backup=$(tail -n 1 /vault/_System/logs/backup-log.md 2>/dev/null | cut -c3-18)\"; echo \"ledger=$(test -f /vault/20-Areas/Private/Finance/ledger.csv && echo yes || echo no)\"; echo \"tried=$(grep \"^- {{ $json.today }}\" /vault/_System/logs/catch-up-log.md 2>/dev/null | cut -c3- | tr '\\n' ';')\""
+      },
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        -432,
+        0
+      ],
+      "id": "349da66d-3ce7-5fb7-8240-40f55f3ab973",
+      "name": "Check State"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Read the little status report from \"Check State\" and list the jobs that were missed.\nconst n = $('Now').first().json;\nconst s = {};\nfor (const line of String($input.first().json.stdout || '').split('\\n')) { const i = line.indexOf('='); if (i > 0) s[line.slice(0, i)] = line.slice(i + 1).trim(); }\nconst jobs = [];\n// Reminders normally go out at 12:00. Missed if it's past 12:10 and today's line is not in reminders-log.\nif (n.hm >= 1210 && !(Number(s.rem) > 0)) jobs.push({ wid: 'Xko1YmVw715kUg7G', job: '04 Reminders' });\n// The daily plan is normally written at 06:00. Missed if it's past 06:15 and Journal/<today>.md does not exist.\nif (n.hm >= 615 && s.plan === 'no') jobs.push({ wid: 'WxRAqB7RE9fS7sF9', job: '02 Daily Planner' });\n// Weekly review: Sundays 12:15. Missed if it's Sunday afternoon, or Monday to Wednesday, and that week has no \"auto\" line yet.\nif (!(Number(s.weekly) > 0) && ((n.weekday === 7 && n.hm >= 1235) || n.weekday <= 3)) jobs.push({ wid: 'brainWeekly13', job: '13 Weekly Review', weekEnd: n.weekEnd });\n// Money review: 1st of the month 12:10. Missed if last month has no \"auto\" line yet (only once a ledger exists).\nif (s.ledger === 'yes' && !(Number(s.monthly) > 0) && (n.day > 1 || n.hm >= 1230)) jobs.push({ wid: 'brainMoneyRev11', job: '11 Money Review', month: n.lastMonth });\n// Private backup: every night 9:05 PM. Missed if the last backup check is more than 26 hours old (or never happened).\nconst last = DateTime.fromFormat(s.backup || '', 'yyyy-MM-dd HH:mm', { zone: 'Asia/Manila' });\nif (!last.isValid || DateTime.now().setZone('Asia/Manila').diff(last, 'hours').hours > 26) jobs.push({ wid: 'brainBackup15', job: '15 Private Backup' });\n// Safety 1: a job started in the last 15 minutes is still running or just finished, so don't start it again\n// (two Telegram messages in a row would otherwise start the daily plan twice).\n// Safety 2: at most 3 tries per job per day, so a job that keeps failing (Ollama off) can't spam you all afternoon.\nconst starts = String(s.tried || '').split(';').map(x => x.split('|').map(y => y.trim())).filter(x => x.length >= 3);\nconst nowDt = DateTime.now().setZone('Asia/Manila');\nconst ok = name => {\n  const mine = starts.filter(x => x[2] === name);\n  if (mine.length >= 3) return false;\n  return !mine.some(x => { const t = DateTime.fromFormat(x[0], 'yyyy-MM-dd HH:mm', { zone: 'Asia/Manila' }); return t.isValid && nowDt.diff(t, 'minutes').minutes < 15; });\n};\nreturn jobs.filter(j => ok(j.job)).map(j => ({ json: { mode: 'auto', weekEnd: '', month: '', ...j, logLine: `- ${n.nowIso} | started missed job | ${j.job}\\n` } }));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -208,
+        0
+      ],
+      "id": "79f7d7ff-632d-554c-af63-64c0bfaaefcc",
+      "name": "Decide"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "logLine",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        16,
+        0
+      ],
+      "id": "afdc3355-6109-5948-a366-a85c13bfa018",
+      "name": "Log File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/vault/_System/logs/catch-up-log.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        0
+      ],
+      "id": "2678635d-0345-556e-a3b4-a4e3aa0289b5",
+      "name": "Append Log"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "={{ $('Decide').item.json.wid }}",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "mode": "={{ $('Decide').item.json.mode }}",
+            "weekEnd": "={{ $('Decide').item.json.weekEnd }}",
+            "month": "={{ $('Decide').item.json.month }}"
+          },
+          "matchingColumns": [
+            "mode",
+            "weekEnd",
+            "month"
+          ],
+          "schema": [
+            {
+              "id": "mode",
+              "displayName": "mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "weekEnd",
+              "displayName": "weekEnd",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "month",
+              "displayName": "month",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        },
+        "mode": "each"
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        464,
+        0
+      ],
+      "id": "fc55e2b7-c0aa-5f0c-bb04-940ea35510be",
+      "name": "Run Missed Job"
+    }
+  ],
+  "connections": {
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Now",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Now",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Now",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Now": {
+      "main": [
+        [
+          {
+            "node": "Check State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check State": {
+      "main": [
+        [
+          {
+            "node": "Decide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide": {
+      "main": [
+        [
+          {
+            "node": "Log File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log File": {
+      "main": [
+        [
+          {
+            "node": "Append Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Log": {
+      "main": [
+        [
+          {
+            "node": "Run Missed Job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "wNV9vSxOkaXBQINZ",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "id": "brainCatchup17",
+  "tags": []
+}

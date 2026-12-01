@@ -1,0 +1,741 @@
+{
+  "name": "22 Village Jobs",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "village-job",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1300,
+        0
+      ],
+      "id": "f05763e5-0536-43c2-b6bf-05dfcbc790f4",
+      "name": "Job Webhook",
+      "webhookId": "06992907-f5ab-4a25-8cea-5da1368ecf6a"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1300,
+        300
+      ],
+      "id": "eb9efb92-4c5c-4d4b-b29d-0000a28ad7e1",
+      "name": "Manual Test"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Funnel Guard (same as 19/21): only calls made directly on this laptop may start jobs.\nconst h = $json.headers || {};\nconst host = String(h.host || '');\nconst proxied = Object.keys(h).some(k => k.startsWith('x-forwarded') || k.startsWith('tailscale') || k === 'forwarded' || k === 'via');\nconst localHost = /^(127\\.0\\.0\\.1|localhost)(:\\d+)?$/.test(host);\nconst b = $json.body || {};\nreturn [{ json: {\n  local: localHost && !proxied,\n  agent: String(b.agent || '').replace(/[^a-z]/g, '').slice(0, 12),\n  input: String(b.input || '').replace(/[\\r\\n]+/g, ' ').trim().slice(0, 300),\n  confirm: b.confirm === true,\n  job: ['done', 'retry'].includes(b.job) ? b.job : 'main',\n} }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1080,
+        0
+      ],
+      "id": "fdd45d16-ce87-4a98-918e-c3a938d2a6ca",
+      "name": "Funnel Guard"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Manual Test: give the Sage a question (runs 07 Ask Notes for real, counts 1 ask).\nreturn [{ json: { local: true, agent: 'ask', input: 'Which projects have a deadline this month?', confirm: false } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1080,
+        300
+      ],
+      "id": "b69be8a5-709c-4f33-b2e9-750ccadb8bf2",
+      "name": "Manual Input"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "9fd244a3-ff2a-4c5a-807f-9d501b21ff0f",
+              "leftValue": "={{ $json.local === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -860,
+        0
+      ],
+      "id": "440fa3b6-5bb2-44fb-87fe-b632d3fc40a0",
+      "name": "Is Local?"
+    },
+    {
+      "parameters": {
+        "respondWith": "noData",
+        "options": {
+          "responseCode": 404
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        -640,
+        160
+      ],
+      "id": "a8cf6080-39bb-4f29-84b2-5548e820fc47",
+      "name": "Respond 404"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "6cf691d1-22bd-401f-936f-b7cb254e80dd",
+              "leftValue": "={{ $json.job === 'retry' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -640,
+        0
+      ],
+      "id": "c83cdc2b-f40c-4f6b-8c47-7e965328ae3c",
+      "name": "Is Retry?"
+    },
+    {
+      "parameters": {
+        "url": "={{ 'http://localhost:5678/api/v1/executions?workflowId=' + ({sorter: 'ke7242Zbr8xFZ5HQ', planner: 'WxRAqB7RE9fS7sF9', deep: '4hgvRRFMEAVpa9gp', ask: 'ynCPM9kGftiT4EhQ'}[$json.agent] || 'none') + '&limit=1&includeData=true' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "n8nApi",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -420,
+        -100
+      ],
+      "id": "49ae9342-3147-40e8-a3ed-05557217d892",
+      "name": "Last Run",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// The job board. ONLY these four jobs can be started from the village, nothing else.\n// wait = keep the game waiting for the answer (only the Sage, it takes 10-60 s).\nconst JOBS = {\n  sorter:  { wf: 'ke7242Zbr8xFZ5HQ', what: 'sort the inbox',       wait: false },\n  planner: { wf: 'WxRAqB7RE9fS7sF9', what: \"re-plan today\",       wait: false, confirm: true },\n  deep:    { wf: '4hgvRRFMEAVpa9gp', what: 'deep research',        wait: false, needsInput: 'a research topic' },\n  ask:     { wf: 'ynCPM9kGftiT4EhQ', what: 'answer from your notes', wait: true,  needsInput: 'a question' },\n};\n// \"Mark done\": any villager can take it. Runs 16 Done with your words (same as Telegram \"done: ...\").\n// 16 ticks ONE matching open task or project; if several match it changes nothing and lists them.\nconst DONE = { wf: 'brainDone16', what: 'mark done', wait: true, needsInput: 'what you finished', read: ['Find and Mark'] };\nconst TALKERS = ['sorter', 'planner', 'deep', 'ask', 'cleric'];\nconst src = $('Funnel Guard').isExecuted ? $('Funnel Guard').first().json : $('Manual Input').first().json;\nlet j = src.job === 'done' ? (TALKERS.includes(src.agent) ? DONE : null) : JOBS[src.agent];\nlet reason = '';\n// \"Retry\": run the agent again with the SAME input its failed run had (read from \"Last Run\").\n// Only when its newest run really failed, so a working agent is never re-run by accident.\nlet retryQuery = '';\nif (src.job === 'retry' && j) {\n  const last = (($('Last Run').isExecuted ? $('Last Run').first().json : {}).data || [])[0];\n  if (!last) reason = \"I can't read my last run right now. Is n8n's API up?\";\n  else if (!['error', 'crashed'].includes(last.status)) reason = 'My last run worked, so there is nothing to retry.';\n  else if (j.needsInput) {\n    const rd = ((last.data || {}).resultData || {}).runData || {};\n    const trig = (((rd['When Executed by Another Workflow'] || [])[0] || {}).data || {}).main;\n    retryQuery = String(((((trig || [])[0] || [])[0] || {}).json || {}).query || '').slice(0, 500);\n    if (retryQuery.length < 3) reason = `I can't find what I was asked last time. Type ${j.needsInput} and press the job button instead.`;\n  }\n  j = { ...j, what: 'retry: ' + j.what, confirm: false, needsInput: null };\n}\nif (!j) reason = src.job === 'retry' ? 'Only the Paladin, Bard, Mage and Sage can retry a run.' : \"That villager has no jobs to give.\";\nelse if (j.needsInput && src.input.length < 3) reason = `Type ${j.needsInput} first, then press the job button.`;\nelse if (j.confirm && !src.confirm) reason = \"This overwrites today's plan in your Journal. Press the job button again to confirm.\";\n// For \"Mark done\", drop command words: 16 needs EVERY word to be in the task,\n// so \"mark acrylic markers as bought\" must become \"acrylic markers\".\nconst STOP = new Set(['mark','marked','as','done','bought','buy','got','finished','finish','completed','complete','checked','i','ive','did','have','has','just','already','the','a','an','my','our','some','please','it','is','task','paid','sent','fixed','cleaned','can','you','that','this','to','now']);\nconst cleaned = src.job === 'done' ? src.input.toLowerCase().split(/[^a-z0-9]+/).filter(w => w && !STOP.has(w)).join(' ') : src.input;\nif (j && src.job === 'done' && !reason && cleaned.length < 2) reason = 'Tell me which task, for example \"acrylic markers\".';\nconst query = retryQuery || (j && j.needsInput ? cleaned : '');\nreturn [{ json: { ok: !reason, reason, agent: src.agent, wf: j ? j.wf : '', what: j ? j.what : '', wait: j ? j.wait : false, query,\n  read: j && j.read ? j.read : ['Build Answer', 'Build Failure'] } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -640,
+        300
+      ],
+      "id": "f06bb01e-31d2-44aa-be33-733e10d66cf8",
+      "name": "Plan Job"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "c225055f-a0c8-4a63-97fa-4101805e8a33",
+              "leftValue": "={{ $json.ok === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -420,
+        300
+      ],
+      "id": "9a5ceda2-d6f5-41a8-ace2-cc4fca67dd9d",
+      "name": "Valid Job?"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "49544367-039a-4e7b-830b-39761ecb55d3",
+              "leftValue": "={{ $json.wait === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -200,
+        200
+      ],
+      "id": "4505f7f7-b202-4aad-9e75-7d3dc731233a",
+      "name": "Wait For Answer?"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "={{ $('Plan Job').first().json.wf }}",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $('Plan Job').first().json.query }}",
+            "text": "={{ $('Plan Job').first().json.query }}",
+            "mode": "village"
+          },
+          "matchingColumns": [
+            "query",
+            "text",
+            "mode"
+          ],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "text",
+              "displayName": "text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "mode",
+              "displayName": "mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        20,
+        100
+      ],
+      "id": "8aa87a67-df22-40da-8b06-0272564d4971",
+      "name": "Run And Wait",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "={{ 'http://localhost:5678/api/v1/executions?workflowId=' + $('Plan Job').first().json.wf + '&limit=1&includeData=true' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "n8nApi",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        240,
+        100
+      ],
+      "id": "ea5e5d31-6056-4d28-a34b-95f3cdeada75",
+      "name": "Read Answer",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// The Sage's answer: read it back from the 07 run that just finished (its \"Build Answer\" node).\n// 07 also sent it to Telegram as usual. Telegram text is HTML, so strip tags for the game.\nconst run = ((($input.first().json || {}).data || [])[0] || {});\nconst rd = ((run.data || {}).resultData || {}).runData || {};\nconst pick = (name) => (((rd[name] || [])[0] || {}).data || {}).main;\nconst out = $('Plan Job').first().json.read.map(pick).find(x => x);\nconst tg = out && out[0] && out[0][0] ? String(out[0][0].json.telegram || out[0][0].json.text || '') : '';\nconst clean = tg.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim();\nreturn [{ json: { reply: clean ? clean.slice(0, 1500) : 'Done, but I could not read the result back. Check Telegram.' } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        100
+      ],
+      "id": "567c1043-4523-4f55-98eb-a6c06e4aeb4b",
+      "name": "Sage Answer"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "={{ $('Plan Job').first().json.wf }}",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "query": "={{ $('Plan Job').first().json.query }}",
+            "text": "={{ $('Plan Job').first().json.query }}",
+            "mode": "village"
+          },
+          "matchingColumns": [
+            "query",
+            "text",
+            "mode"
+          ],
+          "schema": [
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "text",
+              "displayName": "text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "mode",
+              "displayName": "mode",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        20,
+        320
+      ],
+      "id": "e8b3f2c7-c0f8-42b0-ae72-dba90b940f01",
+      "name": "Run In Background",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Reply for the game + one log line (never the question or topic text).\nconst p = $('Plan Job').first().json;\nconst now = DateTime.now().setZone('Asia/Manila');\nlet body;\nif (!p.ok) {\n  body = { agent: p.agent, ok: false, started: false, reply: p.reason };\n} else if (p.wait) {\n  body = { agent: p.agent, ok: true, started: true, done: true, job: p.what, reply: $('Sage Answer').first().json.reply };\n} else {\n  const r = $('Run In Background').first().json || {};\n  const failed = !!r.error;\n  const msg = {\n    sorter: \"On it! Sorting the inbox now. I'll report on Telegram when done.\",\n    planner: \"Re-planning today. The new plan goes to your Journal and Telegram.\",\n    deep: `Deep research started on \"${p.query.slice(0, 80)}\". This takes a few minutes; the note lands in 30-Resources and Telegram pings you.`,\n  }[p.agent];\n  const retryMsg = p.what.startsWith('retry') ? `Trying my last run again${p.query ? ` (\"${p.query.slice(0, 80)}\")` : ''}. If it works I'll walk home from the church.` : '';\n  body = { agent: p.agent, ok: !failed, started: !failed, reply: failed ? 'I could not start the job: ' + String(r.error.message || r.error).slice(0, 200) : (retryMsg || msg) };\n}\nconst logLine = `- ${now.toFormat('yyyy-MM-dd HH:mm')} | ${p.agent || '?'} | ${p.what || '-'} | ${body.started ? 'started' : 'refused'}${p.wait && body.started ? ', answered' : ''}\\n`;\nreturn [{ json: { body, logLine } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        300
+      ],
+      "id": "ab19dca3-f722-4fae-b6d4-98ea74c995f6",
+      "name": "Finish"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "36b33a90-7dd5-4c02-b1a2-c73896ab49d7",
+              "leftValue": "={{ $('Job Webhook').isExecuted }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        920,
+        200
+      ],
+      "id": "55953bc3-5477-4697-a137-3b6deead7a48",
+      "name": "From Webhook?"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($('Finish').first().json.body) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1140,
+        100
+      ],
+      "id": "2bc35f6e-d257-47d3-918f-1832246d62d9",
+      "name": "Respond JSON"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "logLine",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        920,
+        420
+      ],
+      "id": "ba078ab3-7608-4c61-87cd-8d129eec5f20",
+      "name": "Log File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/vault/_System/logs/village-jobs-log.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        1140,
+        420
+      ],
+      "id": "91a296ac-f6a0-4fc5-b897-3a09757fab12",
+      "name": "Append Log"
+    }
+  ],
+  "connections": {
+    "Job Webhook": {
+      "main": [
+        [
+          {
+            "node": "Funnel Guard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Funnel Guard": {
+      "main": [
+        [
+          {
+            "node": "Is Local?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Local?": {
+      "main": [
+        [
+          {
+            "node": "Is Retry?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 404",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Retry?": {
+      "main": [
+        [
+          {
+            "node": "Last Run",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Plan Job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Last Run": {
+      "main": [
+        [
+          {
+            "node": "Plan Job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Manual Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Input": {
+      "main": [
+        [
+          {
+            "node": "Plan Job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan Job": {
+      "main": [
+        [
+          {
+            "node": "Valid Job?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid Job?": {
+      "main": [
+        [
+          {
+            "node": "Wait For Answer?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finish",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait For Answer?": {
+      "main": [
+        [
+          {
+            "node": "Run And Wait",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run In Background",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run And Wait": {
+      "main": [
+        [
+          {
+            "node": "Read Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Answer": {
+      "main": [
+        [
+          {
+            "node": "Sage Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sage Answer": {
+      "main": [
+        [
+          {
+            "node": "Finish",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run In Background": {
+      "main": [
+        [
+          {
+            "node": "Finish",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish": {
+      "main": [
+        [
+          {
+            "node": "From Webhook?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "From Webhook?": {
+      "main": [
+        [
+          {
+            "node": "Respond JSON",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Log File": {
+      "main": [
+        [
+          {
+            "node": "Append Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "wNV9vSxOkaXBQINZ",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false,
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": true
+  },
+  "id": "brainJobs22",
+  "tags": []
+}

@@ -1,0 +1,241 @@
+{
+  "name": "12 Notes Search",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -880,
+        0
+      ],
+      "id": "a6c06d27-3a61-569f-a1e4-e90467e3d725",
+      "name": "Manual Test"
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "query"
+            },
+            {
+              "name": "scope"
+            },
+            {
+              "name": "k"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -880,
+        192
+      ],
+      "id": "2e76ff0b-e3c4-5a54-a3de-681c0179e284",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "p1",
+              "name": "query",
+              "value": "={{ ($json.query || 'when is my networking exam').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "p2",
+              "name": "scope",
+              "value": "={{ $json.scope === 'all' ? 'all' : 'public' }}",
+              "type": "string"
+            },
+            {
+              "id": "p3",
+              "name": "k",
+              "value": "={{ Number($json.k) > 0 ? Number($json.k) : 6 }}",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        -656,
+        0
+      ],
+      "id": "14a4f6c7-f600-56a2-8ded-5ba21fb4e1b0",
+      "name": "Params"
+    },
+    {
+      "parameters": {
+        "fileSelector": "/vault/{00-Inbox,10-Projects,20-Areas,30-Resources,40-Archive,Journal,Hobbies,_System/index}/**/*.{md,json}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        -432,
+        0
+      ],
+      "id": "0b12aacb-6abc-5974-bbf1-e598460368c4",
+      "name": "Read Notes and Index",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// SYNC INDEX\n// 1. Cuts every note into small pieces (\"chunks\").\n// 2. Asks the local embedding model (nomic-embed-text in Ollama) to turn each NEW piece into numbers (a \"vector\").\n//    Pieces that did not change keep their old vector, so this is fast after the first run.\n// 3. Outputs two index files: one for normal notes, one for 20-Areas/Private. Nothing leaves this laptop.\nconst OLLAMA = 'http://host.docker.internal:11434/api/embed';\nconst MODEL = 'nomic-embed-text';\nconst MAX = 1100;                       // max characters per piece\n\n// Two small hash functions glued together = a fingerprint of a piece of text.\nfunction fp(s) {\n  let a = 2166136261, b = 5381;\n  for (let i = 0; i < s.length; i++) {\n    const c = s.charCodeAt(i);\n    a ^= c; a = Math.imul(a, 16777619);\n    b = (Math.imul(b, 33) + c) | 0;\n  }\n  return (a >>> 0).toString(36) + '-' + (b >>> 0).toString(36);\n}\n\n// Cut one note into pieces: by headings first, then by paragraphs if a section is long.\nfunction chunk(text) {\n  const out = [];\n  let heading = '', buf = [];\n  const flush = () => {\n    const body = buf.join('\\n').trim(); buf = [];\n    if (body.replace(/\\s/g, '').length < 12 && !heading) return;\n    if (body.length <= MAX) { if (body || heading) out.push({ heading, text: body }); return; }\n    let cur = '';\n    for (const para of body.split(/\\n\\s*\\n/)) {\n      let p = para.trim();\n      while (p.length > MAX) { if (cur) { out.push({ heading, text: cur }); cur = ''; } out.push({ heading, text: p.slice(0, MAX) }); p = p.slice(MAX); }\n      if ((cur + '\\n\\n' + p).length > MAX && cur) { out.push({ heading, text: cur }); cur = p; }\n      else cur = cur ? cur + '\\n\\n' + p : p;\n    }\n    if (cur) out.push({ heading, text: cur });\n  };\n  for (const line of text.replace(/\\r/g, '').split('\\n')) {\n    const h = line.match(/^#{1,6}\\s+(.+)$/);\n    if (h) { flush(); heading = h[1].trim(); } else buf.push(line);\n  }\n  flush();\n  return out;\n}\n\nconst items = $input.all();\nconst old = { public: {}, private: {} };   // fingerprint -> vector, from the index files already on disk\nconst pieces = [];                          // every piece of every note, right now\nlet noteCount = 0;\n\nfor (let i = 0; i < items.length; i++) {\n  const j = items[i].json || {};\n  const bin = items[i].binary && items[i].binary.data;\n  if (!bin || !j.fileName) continue;\n  const dir = String(bin.directory || '').replace(/^\\/vault\\/?/, '');\n  const path = (dir ? dir + '/' : '') + j.fileName;\n  let text = '';\n  try { text = (await this.helpers.getBinaryDataBuffer(i, 'data')).toString('utf8'); } catch (e) { continue; }\n\n  if (dir === '_System/index') {\n    if (j.fileName === 'notes-index.json' || j.fileName === 'private-index.json') {\n      try {\n        const idx = JSON.parse(text);\n        const which = j.fileName === 'private-index.json' ? 'private' : 'public';\n        for (const c of (idx.chunks || [])) old[which][c.fp] = c.vec;\n      } catch (e) { /* broken index file: it simply gets rebuilt */ }\n    }\n    continue;\n  }\n  if (!/\\.md$/i.test(j.fileName)) continue;\n  noteCount++;\n  const title = j.fileName.replace(/\\.md$/i, '');\n  const priv = path.startsWith('20-Areas/Private/');\n  const parts = chunk(text);\n  if (!parts.length) parts.push({ heading: '', text: '' });       // the title IS the note\n  parts.forEach((p, n) => {\n    const embedText = ('search_document: ' + title + (p.heading ? ' > ' + p.heading : '') + '\\n' + p.text).slice(0, 2000);\n    pieces.push({ fp: fp(embedText), path, title, heading: p.heading, text: p.text, priv, embedText, vec: null });\n  });\n}\n\n// Reuse old vectors, collect the pieces that still need one.\nconst todo = [];\nfor (const p of pieces) {\n  const v = old[p.priv ? 'private' : 'public'][p.fp];\n  if (v) p.vec = v; else todo.push(p);\n}\n\n// Ask Ollama for the missing vectors, 16 pieces per request.\nlet error = '';\ntry {\n  for (let i = 0; i < todo.length; i += 16) {\n    const batch = todo.slice(i, i + 16);\n    const r = await this.helpers.httpRequest({ method: 'POST', url: OLLAMA, json: true, timeout: 180000,\n      body: { model: MODEL, input: batch.map(b => b.embedText) } });\n    if (!r.embeddings || r.embeddings.length !== batch.length) throw new Error('Ollama returned no embeddings');\n    batch.forEach((b, n) => { b.vec = r.embeddings[n].map(x => Math.round(x * 10000) / 10000); });\n  }\n} catch (e) {\n  error = 'embedding failed (is Ollama running?): ' + String(e.message || e).slice(0, 150);\n}\n\nconst pack = (priv) => JSON.stringify({\n  model: MODEL, built: DateTime.now().setZone('Asia/Manila').toFormat('yyyy-MM-dd HH:mm'),\n  chunks: pieces.filter(p => p.priv === priv && p.vec).map(p => ({ fp: p.fp, path: p.path, title: p.title, heading: p.heading, text: p.text, vec: p.vec })),\n});\n\nconst stats = { notes: noteCount, pieces: pieces.length, embedded: error ? 0 : todo.length, error };\nreturn [\n  { json: { path: '/vault/_System/index/notes-index.json', content: pack(false), stats } },\n  { json: { path: '/vault/_System/index/private-index.json', content: pack(true), stats } },\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -208,
+        0
+      ],
+      "id": "bf58c4ca-df25-5444-b8e5-37fbab911c95",
+      "name": "Sync Index"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "content",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        16,
+        0
+      ],
+      "id": "f4999056-15b9-5c31-854b-2d9a2b432573",
+      "name": "Index File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ $('Sync Index').item.json.path }}",
+        "options": {
+          "append": false
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        0
+      ],
+      "id": "88f41621-ce69-5731-bdc9-3613b8dcf890",
+      "name": "Write Index"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// SEARCH\n// Turns the question into a vector, then scores every note piece by how close its meaning is (cosine similarity).\n// scope \"public\" = normal notes only. scope \"all\" = also 20-Areas/Private (only the local private: command uses that).\nconst p = $('Params').first().json;\nconst sync = $('Sync Index').all();\nconst stats = sync[0].json.stats;\nconst scope = p.scope === 'all' ? 'all' : 'public';\n\nlet chunks = JSON.parse(sync[0].json.content).chunks.map(c => ({ ...c, priv: false }));\nif (scope === 'all') chunks = chunks.concat(JSON.parse(sync[1].json.content).chunks.map(c => ({ ...c, priv: true })));\n\nlet error = stats.error || '';\nlet hits = [];\nif (chunks.length) {\n  try {\n    const r = await this.helpers.httpRequest({ method: 'POST', url: 'http://host.docker.internal:11434/api/embed', json: true, timeout: 120000,\n      body: { model: 'nomic-embed-text', input: ['search_query: ' + p.query] } });\n    const q = r.embeddings[0];\n    const qn = Math.sqrt(q.reduce((s, x) => s + x * x, 0));\n    // Small bonus when a word from the question appears as-is (helps with names like \"ESP32\").\n    const words = [...new Set(p.query.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3))];\n    for (const c of chunks) {\n      let dot = 0, n = 0;\n      for (let i = 0; i < q.length; i++) { dot += q[i] * c.vec[i]; n += c.vec[i] * c.vec[i]; }\n      let score = dot / (qn * Math.sqrt(n) || 1);\n      const hay = (c.title + ' ' + c.heading + ' ' + c.text).toLowerCase();\n      let bonus = 0;\n      for (const w of words) if (hay.includes(w)) bonus += 0.03;\n      c.score = Math.round((score + Math.min(bonus, 0.12)) * 1000) / 1000;\n    }\n    chunks.sort((a, b) => b.score - a.score);\n    const perNote = {}, seen = new Set();\n    let journal = 0;\n    for (const c of chunks) {\n      // Daily plans repeat the same tasks day after day: skip look-alike pieces, and keep at most 2 Journal pieces.\n      const same = (c.heading + '|' + c.text).toLowerCase().replace(/\\[[ x]\\]/g, '[]').replace(/\\s+/g, ' ');\n      if (seen.has(same)) continue;\n      if (c.path.startsWith('Journal/') && journal >= 2) continue;\n      if ((perNote[c.path] || 0) >= 3) continue;    // at most 3 pieces from the same note\n      seen.add(same);\n      if (c.path.startsWith('Journal/')) journal++;\n      perNote[c.path] = (perNote[c.path] || 0) + 1;\n      hits.push({ path: c.path, title: c.title, heading: c.heading, text: c.text, score: c.score, private: c.priv });\n      if (hits.length >= p.k) break;\n    }\n  } catch (e) {\n    error = 'search failed (is Ollama running?): ' + String(e.message || e).slice(0, 150);\n  }\n}\n\n// Safety net: a public search must never return a private piece.\nif (scope !== 'all') hits = hits.filter(h => !h.private && !h.path.startsWith('20-Areas/Private/'));\n\nreturn [{ json: { query: p.query, scope, hits, stats, error } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        464,
+        0
+      ],
+      "id": "f20e538c-bdf6-5a30-b78d-ccdff5dff47e",
+      "name": "Search",
+      "executeOnce": true
+    }
+  ],
+  "connections": {
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Params",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Params",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Params": {
+      "main": [
+        [
+          {
+            "node": "Read Notes and Index",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Notes and Index": {
+      "main": [
+        [
+          {
+            "node": "Sync Index",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sync Index": {
+      "main": [
+        [
+          {
+            "node": "Index File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Index File": {
+      "main": [
+        [
+          {
+            "node": "Write Index",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Index": {
+      "main": [
+        [
+          {
+            "node": "Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "wNV9vSxOkaXBQINZ",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "nodeGroups": [],
+  "id": "brainSearch12",
+  "tags": []
+}

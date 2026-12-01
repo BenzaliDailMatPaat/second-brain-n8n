@@ -1,0 +1,137 @@
+{
+  "name": "08 Error Alert",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "183a0f51-acb8-46db-8017-138da09eea01",
+      "name": "Error Trigger"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Runs when another workflow (that has 08 set as its Error Workflow) crashes.\n// Error Trigger gives: workflow {id, name} + execution {id, error, lastNodeExecuted}, or trigger {error} if the trigger itself failed.\nconst d = $input.first().json;\nconst wf = (d.workflow && d.workflow.name) || 'unknown workflow';\nconst ex = d.execution || {};\nconst err = ex.error || (d.trigger && d.trigger.error) || {};\nconst node = ex.lastNodeExecuted || (err.node && err.node.name) || 'trigger';\nconst msg = String(err.message || err.description || 'no error message').replace(/\\s+/g, ' ').slice(0, 300);\n\nconst now = DateTime.now().setZone('Asia/Manila');\nconst date = now.toFormat('yyyy-MM-dd');\nconst time = now.toFormat('HH:mm');\n\n// Telegram HTML mode: escape & < >\nconst esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst telegram = '🚨 <b>' + esc(wf) + '</b> failed\\nNode: ' + esc(node) + '\\nError: ' + esc(msg) + '\\nExecution: ' + esc(ex.id || '-') + ', ' + date + ' ' + time + '\\n\\nDetails: n8n > Executions.';\n\n// One log line per crash\nconst logLine = `- ${date} ${time} | ${wf} | node ${node} | exec ${ex.id || '-'} | ${msg}\\n`;\n\nreturn [{ json: { telegram, logLine } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        208,
+        0
+      ],
+      "id": "8221e998-e91f-466a-a6b3-f1af5895b241",
+      "name": "Build Alert"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "logLine",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        432,
+        0
+      ],
+      "id": "4bd53a1e-370a-42ae-a419-b2e519ec784f",
+      "name": "Log File"
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/vault/_System/logs/error-log.md",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        656,
+        0
+      ],
+      "id": "2e8b9da4-08cd-45b1-b9f1-837654cf11ae",
+      "name": "Append Log"
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "={{ $('Build Alert').first().json.telegram }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "typeVersion": 1.2,
+      "position": [
+        880,
+        0
+      ],
+      "id": "d7a84bbc-aab2-4020-9cfe-f039fc2ffc6e",
+      "name": "Send Alert",
+      "webhookId": "7a5e0008-0000-4000-8000-0000000000d1"
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Build Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Alert": {
+      "main": [
+        [
+          {
+            "node": "Log File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log File": {
+      "main": [
+        [
+          {
+            "node": "Append Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Log": {
+      "main": [
+        [
+          {
+            "node": "Send Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "nodeGroups": [],
+  "id": "wNV9vSxOkaXBQINZ",
+  "tags": []
+}
